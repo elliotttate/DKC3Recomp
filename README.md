@@ -344,6 +344,37 @@ it with `DKC3_MSU1_GAIN=0`, `DKC3_SAVESTATE_INPUT`, and `DKC3_AUDIO_PCM` to
 capture only the remaining stock sound effects; omit the gain override to
 capture the full replacement mix.
 
+## Optional Project: Pacifica (World 9) gameplay expansion
+
+Support for importing a user-supplied
+[Project: Pacifica](https://github.com/a-dev-04/project-pacifica) `.bps` or
+`.ips` patch is built in and **disabled by default**. Because Project: Pacifica
+rebalances campaign progression (98 Bonus Coins, 47 DK Coins, Kaos Kore dual-boss
+gate) and adds World 9, enabling it routes battery SRAM and quick saves to an
+isolated directory (`saves/pacifica/`) so vanilla saves in `saves/` remain
+untouched. No Project: Pacifica code or level assets are distributed in this
+repository.
+
+1. Build your local patched ROM with Project: Pacifica's own `build.sh` /
+   `build.bat` against your clean DKC3 USA v1.0 ROM.
+2. Convert that local patched ROM into a checksum-verified `.bps` patch:
+
+   ```bash
+   python3 scripts/make_rom_patch.py \
+     --base /private/path/dkc3.sfc \
+     --patched /private/path/Project_Pacifica_Alpha.sfc \
+     --output /private/path/Project_Pacifica_Alpha.bps
+   ```
+
+3. Re-run `python scripts/generate_snesrecomp.py` so the generated C units pick
+   up the runtime-gated Pacifica overlay hooks, then rebuild.
+4. Open the launcher (or pass `--launcher`), click **Mods** in the top-right
+   header, browse to the `.bps` patch under **ROM PATCH**, enable it, and click
+   **Play** to start a new game. Disabling it restores stock DKC3 and
+   `saves/save.srm` on the next launch. For headless or scripted runs, pass
+   `DKC3_PACIFICA_PATCH=/private/path/Project_Pacifica_Alpha.bps` (or
+   `DKC3_PACIFICA=0` to force vanilla).
+
 ## Headless validation
 
 ```bash

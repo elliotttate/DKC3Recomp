@@ -1,4 +1,5 @@
 #include "dkc3_game.h"
+#include "dkc3_pacifica.h"
 #include "dkc3_video.h"
 #include "input_playback.h"
 #include "verified_rom.h"
@@ -36,6 +37,8 @@
  *   DKC3_AUDIO_PCM=<file>           rendered audio as raw 16-bit stereo
  *   DKC3_MSU1_PACK=<directory>      optional replacement music (macOS)
  *   DKC3_MSU1_GAIN=0               isolate original SFX for an audio check
+ *   DKC3_PACIFICA_PATCH=<file>      optional Project: Pacifica .bps/.ips patch
+ *   DKC3_PACIFICA_ALLOW_UNVERIFIED_PATCH=1  dev bypass for new patch hooks
  *   DKC3_WRAM_OUTPUT / DKC3_VRAM_OUTPUT / DKC3_OAM_OUTPUT  memory dumps
  *   DKC3_STATE_TRACE=1              print game-state transitions
  *   DKC3_PPU_LEGACY=1              compare against the scalar PPU renderer
@@ -126,12 +129,32 @@ int main(int argc, char **argv) {
   }
 
   size_t rom_size = 0;
-  char rom_error[160];
+  char rom_error[256];
   uint8_t *rom =
       Dkc3ReadVerifiedRom(argv[1], &rom_size, rom_error, sizeof rom_error);
   if (!rom) {
     fprintf(stderr, "%s: %s\n", rom_error, argv[1]);
     return 2;
+  }
+
+  Dkc3PacificaSetEnabled(false);
+  RtlSetSaveRoot(NULL);
+  {
+    const char *pacifica_patch = getenv("DKC3_PACIFICA_PATCH");
+    if (pacifica_patch && *pacifica_patch) {
+      const char *allow_env = getenv("DKC3_PACIFICA_ALLOW_UNVERIFIED_PATCH");
+      const bool allow_unverified =
+          allow_env && allow_env[0] && allow_env[0] != '0';
+      if (!Dkc3PacificaApplyPatchFile(rom, rom_size, pacifica_patch,
+                                      allow_unverified, rom_error,
+                                      sizeof rom_error)) {
+        fprintf(stderr, "Project: Pacifica patch failed: %s\n", rom_error);
+        free(rom);
+        return 2;
+      }
+      Dkc3PacificaSetEnabled(true);
+      RtlSetSaveRoot(DKC3_PACIFICA_SAVE_ROOT);
+    }
   }
 
   Dkc3VideoAspect aspect = kDkc3VideoAspectNative;
@@ -165,6 +188,7 @@ int main(int argc, char **argv) {
     free(rom);
     return 4;
   }
+  Dkc3PacificaConfigureRuntime();
 
   const char *sram_input = getenv("DKC3_SRAM_INPUT");
   if (sram_input && *sram_input) {

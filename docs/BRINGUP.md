@@ -4043,3 +4043,89 @@ equal to the monitor; the menu item and Escape restored the bar and
   unit test covers it). Whether the title attract demo also sets bit 15
   was not checked. `DKC3RecompSDL.exe` did not relink because it was
   running; `DKC3Recomp.exe` and the headless runner were rebuilt.
+
+## 2026-12-14 - Optional Project: Pacifica (World 9) gameplay patch support
+
+Added disabled-by-default support for importing a user-supplied
+[Project: Pacifica](https://github.com/a-dev-04/project-pacifica) `.bps` or
+`.ips` ROM patch in the pre-boot launcher for a new game, without vendoring
+any GPLv3 code or binary level data into this repository.
+
+### Architecture
+
+- **Clean-room patcher & diff verifier (`runner/dkc3_pacifica.c/.h`)**:
+  Supports IPS, IPS32, and checksum-verified BPS1 patches applied in memory to
+  the verified 4 MiB DKC3 USA v1.0 ROM image. Before activating,
+  `Dkc3PacificaVerifyDiff` compares every modified byte against the vanilla
+  image and fails closed with the offending SNES `$BB:OOOO` address if a patch
+  touches any unguarded statically-recompiled code (overridable for local
+  development with `DKC3_PACIFICA_ALLOW_UNVERIFIED_PATCH=1`).
+- **Selective interpreter tier-down (`scripts/apply_dkc3_widescreen_overrides.py`)**:
+  Cross-referencing all 107 `org` blocks in Project: Pacifica (`304930c`,
+  Alpha) against `recomp/bank*.cfg` and the emitted `generated/snesrecomp/`
+  units showed that 31 blocks sit in HiROM free space or trailing data, 24
+  hooked vanilla functions are already interpreter-only, and exactly **44**
+  generated C functions execute a basic block containing a Pacifica hook.
+  - 43 of those 44 functions gain a single runtime entry branch
+    (`if (Dkc3PacificaEnabled())`) that delegates to
+    `interp_tier_dispatch_tail(cpu, entry_pc, entry_pc, _entry_s, _hrv)` and
+    are registered with `interp_bridge_set_lle_bounce_exclusions` (whose fixed
+    buffer is raised from 16 to 128 slots by `bounce-exclusions-capacity` in
+    `cmake/runtime-patches/interp_bridge.hunks`, zero cost when empty).
+  - The 1 function overlapping widescreen overrides (`CODE_BBA647_M0X0`,
+    `$BB:A647`) stays compiled so `Dkc3PlacementScanBegin`/`Next` keep running;
+    only its `$BB:A64C` sprite-table lookup wraps through
+    `Dkc3PacificaLookupSpriteDataX`, which dispatches the live `JSL` target
+    from the patched ROM via `interp_bridge_run`.
+- **Isolated saves & launcher UX (Option A)**:
+  `CMakeLists.txt` defaults `RECOMP_UI_ENABLE_MODS=ON` and
+  `runner/desktop_launcher.c` passes a zeroed `RecompLauncherCModProvider`
+  alongside `rom_patch_supported=1` (with DKC3 USA SHA-1
+  `d737e90d91dba8620fd5c2985eb6ff2cda7f23f9` and cache dir
+  `saves/patch-cache`) so `recomp-ui`'s top-right **Mods** header button
+  exposes only the **ROM PATCH** card without editing the `recomp-ui`
+  submodule. `RomPatchEnabled` (default `0`) and `RomPatchPath` persist in
+  `launcher.cfg`. Both `sdl_main.c` and `desktop_main.c` let explicit
+  `--launcher` override `SNESRECOMP_NO_LAUNCHER`, always keep `rom.cfg`
+  pointed at the clean vanilla ROM, apply the patch in memory at launch, route
+  SRAM, KONG letter tracking (`kong_letters.dat`), and quick saves to
+  `saves/pacifica/` via `RtlSetSaveRoot("saves/pacifica")`, block legacy
+  vanilla slot-0 fallback, and tag `Dkc3HostSnapshot.pacifica_enabled` (in an
+  existing zeroed trailing padding byte so vanilla snapshot size and
+  compatibility are unchanged).
+- **Patch creation helper (`scripts/make_rom_patch.py`)**:
+  Pure Python stdlib encoder producing checksum-verified BPS1 or IPS patches
+  from a user's clean vanilla ROM and locally built Project: Pacifica ROM.
+
+### Verification and unverified limits
+
+- Verified on Windows x64 Release (Visual Studio 17 2022, MSVC 19.44, IPO enabled,
+  private DKC3 USA v1.0 ROM, local `Project_Pacifica_Alpha.bps` built from
+  `project-pacifica` commit `304930c` with Asar v1.91 + `scripts/make_rom_patch.py`):
+  - `scripts/generate_snesrecomp.py --analysis-backend python` emitted 4,725
+    roots (3,055 AOT / 1,702 LLE) and applied all widescreen + 44 Pacifica
+    overrides cleanly.
+  - Full Windows x64 Release build succeeded; **35/35 CTest checks passed**
+    (including `supplied_rom_headless_boot`, `4x3`/`16x10`/`16x9`/`21x9`
+    Windows SDL2 smoke tests, `dkc3_ppu_windows`, `dkc3_kong_tracker`,
+    `dkc3_intro_skip`, `dkc3_animal_crate_cheat`, `dkc3_show_hidden`,
+    `dkc3_pacifica`, `dkc3_make_rom_patch`, `desktop_launcher_settings`,
+    `dkc3_widescreen_overrides`, and `dkc3_runtime_patches`).
+  - `Project_Pacifica_Alpha.bps` (92,494 bytes) passed `Dkc3PacificaApplyPatchFile`
+    and fail-closed `Dkc3PacificaVerifyDiff` against the verified vanilla ROM
+    with zero unguarded code-bank hits.
+  - Live headless boot with `DKC3_PACIFICA_PATCH=Project_Pacifica_Alpha.bps`:
+    `result=completed frames=600` (`video_active_frames=370`,
+    `audio_active_frames=340`, `state_events=55`).
+  - Live Windows SDL2/OpenGL desktop smoke test with
+    `DKC3_PACIFICA_PATCH=Project_Pacifica_Alpha.bps` (`16:9`, overlay, rewind,
+    save/load): `result=desktop_completed frames=180 rewind_restore=passed
+    save_load=passed host=sdl2`, writing quick state to
+    `saves/pacifica/dkc3s0.sav` isolated from `saves/dkc3s0.sav`.
+- **Unverified (pending full playthrough & widescreen level audit)**:
+  - Full World 9 overworld + 6-level / 12-bonus / Barbos / Kaos Kore gate
+    playthrough and end-to-end SRAM persistence across saves/reloads.
+  - Widescreen (`16:10`/`16:9`/`21:9`) presentation of Pacifica levels—in
+    particular hardware window X-clamping (`$2126..$2129`) in Dingy Drain-Pipe
+    (`$B3:9656`) and Sunken Spruce (`$B3:C0F4`).
+  - macOS build (not built on this Windows/WSL host).

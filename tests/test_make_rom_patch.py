@@ -1,0 +1,95 @@
+import importlib.util
+from pathlib import Path
+import struct
+import unittest
+import zlib
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "make_rom_patch.py"
+SPEC = importlib.util.spec_from_file_location("make_rom_patch", SCRIPT)
+MODULE = importlib.util.module_from_spec(SPEC)
+assert SPEC.loader is not None
+SPEC.loader.exec_module(MODULE)
+
+
+def decode_bps(source: bytes, patch: bytes) -> bytes:
+    assert patch[:4] == b"BPS1"
+    body_end = len(patch) - 12
+    src_crc, dst_crc, patch_crc = struct.unpack_from("<III", patch, body_end)
+    assert (zlib.crc32(patch[:-4]) & 0xFFFFFFFF) == patch_crc
+    assert (zlib.crc32(source) & 0xFFFFFFFF) == src_crc
+
+    pos = 4
+
+    def read_num() -> int:
+        nonlocal pos
+        val, shift = 0, 1
+        while True:
+            b = patch[pos]
+            pos += 1
+            val += (b & 0x7F) * shift
+            if b & 0x80:
+                return val
+            shift <<= 7
+            val += shift
+
+    src_size = read_num()
+    dst_size = read_num()
+    meta_size = read_num()
+    assert src_size == len(source)
+    pos += meta_size
+    out = bytearray()
+    while pos < body_end:
+        cmd = read_num()
+        action = cmd & 3
+        length = (cmd >> 2) + 1
+        if action == 0:
+            out.extend(source[len(out):len(out) + length])
+        elif action == 1:
+            out.extend(patch[pos:pos + length])
+            pos += length
+        else:
+            raise AssertionError(f"unexpected action {action}")
+    assert len(out) == dst_size
+    assert (zlib.crc32(out) & 0xFFFFFFFF) == dst_crc
+    return bytes(out)
+
+
+def decode_ips(source: bytes, patch: bytes) -> bytes:
+    assert patch[:5] == b"PATCH"
+    out = bytearray(source)
+    pos = 5
+    while pos < len(patch):
+        if patch[pos:pos + 3] == b"EOF":
+            break
+        off = int.from_bytes(patch[pos:pos + 3], "big")
+        size = int.from_bytes(patch[pos + 3:pos + 5], "big")
+        pos += 5
+        out[off:off + size] = patch[pos:pos + size]
+        pos += size
+    return bytes(out)
+
+
+class MakeRomPatchTests(unittest.TestCase):
+    def test_bps_and_ips_roundtrip(self):
+        base = bytearray(b"\x11" * 0x10000)
+        target = bytearray(base)
+        target[0x0010:0x0014] = b"\x5c\x00\xea\xfe"
+        target[0x4000:0x4020] = bytes(range(32))
+
+        bps = MODULE.encode_bps(bytes(base), bytes(target))
+        self.assertEqual(decode_bps(bytes(base), bps), bytes(target))
+
+        ips = MODULE.encode_ips(bytes(base), bytes(target))
+        self.assertEqual(decode_ips(bytes(base), ips), bytes(target))
+
+    def test_strip_smc_header(self):
+        raw = b"\xAA" * MODULE.EXPECTED_SIZE
+        headered = (b"\x00" * 512) + raw
+        self.assertEqual(len(MODULE.strip_smc_header(headered)),
+                         MODULE.EXPECTED_SIZE)
+        self.assertEqual(MODULE.strip_smc_header(headered), raw)
+
+
+if __name__ == "__main__":
+    unittest.main()

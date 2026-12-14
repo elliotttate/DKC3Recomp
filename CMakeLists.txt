@@ -90,6 +90,10 @@ if(DKC3_BUILD_SNESRECOMP)
         FetchContent_MakeAvailable(SDL2)
     endif()
     set(SNESRECOMP_SDL_BACKEND SDL2)
+    if(NOT DEFINED RECOMP_UI_ENABLE_MODS)
+        set(RECOMP_UI_ENABLE_MODS ON CACHE BOOL
+            "Enable the launcher Mods view so the ROM Patch card is reachable")
+    endif()
     include(${CMAKE_CURRENT_SOURCE_DIR}/recomp-ui/recomp_ui.cmake)
     if(DKC3_ENABLE_IPO)
         include(CheckIPOSupported)
@@ -120,6 +124,7 @@ if(DKC3_BUILD_SNESRECOMP)
         runner/dkc3_show_hidden.c
         runner/dkc3_intro_skip.c
         runner/dkc3_kong_tracker.c
+        runner/dkc3_pacifica.c
         runner/dkc3_video.c
         runner/dkc3_hdma.c
         runner/headless_host.c
@@ -176,6 +181,7 @@ if(DKC3_BUILD_SNESRECOMP)
             runner/dkc3_show_hidden.c
             runner/dkc3_intro_skip.c
             runner/dkc3_kong_tracker.c
+            runner/dkc3_pacifica.c
             runner/dkc3_video.c
             runner/dkc3_hdma.c
             runner/diagnostics.c
@@ -239,6 +245,7 @@ if(DKC3_BUILD_SNESRECOMP)
         runner/dkc3_haptics.c
         runner/dkc3_intro_skip.c
         runner/dkc3_kong_tracker.c
+        runner/dkc3_pacifica.c
         runner/dkc3_video.c
         runner/dkc3_hdma.c
         runner/diagnostics.c
@@ -491,6 +498,11 @@ if(BUILD_TESTING)
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_apply_dkc3_widescreen_overrides.py)
         set_tests_properties(dkc3_widescreen_overrides PROPERTIES
             LABELS "unit;tooling;widescreen;portable")
+        add_test(NAME dkc3_make_rom_patch
+            COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_make_rom_patch.py)
+        set_tests_properties(dkc3_make_rom_patch PROPERTIES
+            LABELS "unit;tooling;pacifica;portable")
     endif()
 
     add_executable(test_desktop_input
@@ -619,6 +631,16 @@ if(BUILD_TESTING)
     add_test(NAME dkc3_show_hidden COMMAND test_dkc3_show_hidden)
     set_tests_properties(dkc3_show_hidden PROPERTIES
         LABELS "unit;native;assist")
+
+    add_executable(test_dkc3_pacifica
+        tests/test_dkc3_pacifica.c
+        runner/dkc3_pacifica.c)
+    target_include_directories(test_dkc3_pacifica PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/runner)
+    dkc3_enable_project_warnings(test_dkc3_pacifica)
+    add_test(NAME dkc3_pacifica COMMAND test_dkc3_pacifica)
+    set_tests_properties(dkc3_pacifica PROPERTIES
+        LABELS "unit;pacifica;portable")
 
     if(TARGET SDL2::SDL2)
         add_executable(test_desktop_launcher_settings

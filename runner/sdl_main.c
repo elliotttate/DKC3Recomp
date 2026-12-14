@@ -15,6 +15,7 @@
 #include "dkc3_game.h"
 #include "dkc3_haptics.h"
 #include "dkc3_kong_tracker.h"
+#include "dkc3_pacifica.h"
 #include "dkc3_video.h"
 #include "diagnostics.h"
 #include "desktop_filter.h"
@@ -238,8 +239,12 @@ static int ClampInt(int value, int minimum, int maximum) {
 }
 
 static bool EnsureSaveDirectory(void) {
-  if (DKC3_MKDIR("saves") == 0) return true;
-  return errno == EEXIST;
+  if (DKC3_MKDIR("saves") != 0 && errno != EEXIST)
+    return false;
+  if (Dkc3PacificaEnabled() &&
+      DKC3_MKDIR(DKC3_PACIFICA_SAVE_ROOT) != 0 && errno != EEXIST)
+    return false;
+  return true;
 }
 
 #ifndef __APPLE__
@@ -1182,12 +1187,44 @@ static int RunGame(const char *rom_path,
   }
 
   size_t rom_size = 0;
-  char rom_error[160];
+  char rom_error[256];
   uint8_t *rom =
       Dkc3ReadVerifiedRom(rom_path, &rom_size, rom_error, sizeof rom_error);
   if (!rom) {
     ShowError(rom_error);
     return 2;
+  }
+  Dkc3PacificaSetEnabled(false);
+  RtlSetSaveRoot(NULL);
+  {
+    const char *pacifica_env = getenv("DKC3_PACIFICA");
+    const bool pacifica_forced_off =
+        pacifica_env && pacifica_env[0] && pacifica_env[0] == '0';
+    const char *env_patch = getenv("DKC3_PACIFICA_PATCH");
+    const char *patch_path = NULL;
+    if (!pacifica_forced_off) {
+      if (env_patch && env_patch[0])
+        patch_path = env_patch;
+      else if (settings->rom_patch_enabled && settings->rom_patch_path[0])
+        patch_path = settings->rom_patch_path;
+    }
+    if (patch_path) {
+      const bool allow_unverified =
+          EnvironmentEnabled("DKC3_PACIFICA_ALLOW_UNVERIFIED_PATCH");
+      if (!Dkc3PacificaApplyPatchFile(rom, rom_size, patch_path,
+                                      allow_unverified, rom_error,
+                                      sizeof rom_error)) {
+        free(rom);
+        ShowError(rom_error);
+        return 2;
+      }
+      Dkc3PacificaSetEnabled(true);
+      RtlSetSaveRoot(DKC3_PACIFICA_SAVE_ROOT);
+      fprintf(stderr,
+              "pacifica: optional gameplay expansion active from %s "
+              "(saves in %s)\n",
+              patch_path, DKC3_PACIFICA_SAVE_ROOT);
+    }
   }
 #ifdef __APPLE__
   char *music_pack_path = ConfiguredMusicPackPath();
@@ -1215,10 +1252,14 @@ static int RunGame(const char *rom_path,
     ShowError("snesrecomp rejected the verified ROM");
     return 3;
   }
+  Dkc3PacificaConfigureRuntime();
   if (sram_enabled) {
     if (EnsureSaveDirectory()) {
       RtlReadSram();
-      (void)Dkc3KongTrackingEnable("saves/kong_letters.dat");
+      char kong_path[128];
+      (void)snprintf(kong_path, sizeof kong_path, "%s/kong_letters.dat",
+                     RtlSaveRoot());
+      (void)Dkc3KongTrackingEnable(kong_path);
       /* The Settings checkbox, unless DKC3_KONG_BADGES overrides it (and is
        * then remembered, as DKC3_HAPTICS is). */
       if (getenv("DKC3_KONG_BADGES"))
@@ -1668,7 +1709,7 @@ static int RunGame(const char *rom_path,
       char path[128];
       RtlSaveSlotPath(slot, path, sizeof path);
       bool loaded = RtlLoadSnapshot(path);
-      if (!loaded && slot == 0)
+      if (!loaded && slot == 0 && !Dkc3PacificaEnabled())
         loaded = RtlLoadSnapshot(DKC3_STATE_SLOT0_LEGACY_FILE);
       if (loaded) {
         char status[80];
@@ -1982,14 +2023,16 @@ static int RunGame(const char *rom_path,
     unsigned fps = 0;
     uint64_t now = SDL_GetPerformanceCounter();
     if (Dkc3DesktopFpsUpdate(&fps_counter, frame_ready, now, frequency, &fps)) {
-      char title[112];
+      char title[144];
+      const char *mode_suffix =
+          Dkc3PacificaEnabled() ? " - Project: Pacifica" : "";
       (void)snprintf(title, sizeof title,
-                     DKC3_PRODUCT_TITLE " (FPS: %u)", fps);
+                     DKC3_PRODUCT_TITLE "%s (FPS: %u)", mode_suffix, fps);
       if (assist_tools)
         (void)snprintf(title, sizeof title,
                        DKC3_PRODUCT_TITLE
-                       " (FPS: %u) (Assist Tools: On)",
-                       fps);
+                       "%s (FPS: %u) (Assist Tools: On)",
+                       mode_suffix, fps);
       if (Dkc3InputRecorderIsOpen(&input_recorder)) {
         size_t used = strlen(title);
         (void)snprintf(
@@ -2108,8 +2151,9 @@ int main(int argc, char **argv) {
   Dkc3LauncherSettingsLoad(&settings);
   if (!rom_path[0])
     (void)Dkc3LauncherReadRomCache(rom_path, sizeof rom_path);
-  bool suppress_launcher = EnvironmentEnabled("SNESRECOMP_NO_LAUNCHER") ||
-                           EnvironmentEnabled("DKC3_DESKTOP_TEST_HIDDEN");
+  bool suppress_launcher =
+      EnvironmentEnabled("DKC3_DESKTOP_TEST_HIDDEN") ||
+      (!force_launcher && EnvironmentEnabled("SNESRECOMP_NO_LAUNCHER"));
   bool show_launcher = !suppress_launcher &&
       (force_launcher || !settings.skip_launcher || !rom_path[0]);
   if (show_launcher) {
@@ -2123,8 +2167,13 @@ int main(int argc, char **argv) {
     Dkc3WindowsWatchTitlebars(false);
 #endif
     if (action == 1) return 0;
-    if (action == 0 && selected_rom[0])
-      (void)snprintf(rom_path, sizeof rom_path, "%s", selected_rom);
+    if (action == 0) {
+      if (settings.rom_patch_enabled && settings.rom_patch_source_path[0])
+        (void)snprintf(rom_path, sizeof rom_path, "%s",
+                       settings.rom_patch_source_path);
+      else if (selected_rom[0])
+        (void)snprintf(rom_path, sizeof rom_path, "%s", selected_rom);
+    }
     (void)Dkc3LauncherSettingsSave(&settings);
   }
   if (!rom_path[0]) {

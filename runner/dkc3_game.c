@@ -4,6 +4,7 @@
 #include "dkc3_hdma.h"
 #include "dkc3_intro_skip.h"
 #include "dkc3_kong_tracker.h"
+#include "dkc3_pacifica.h"
 #include "dkc3_video.h"
 #include "dkc3_facts.h"
 #include "dkc3_spc_music.h"
@@ -639,6 +640,9 @@ typedef struct Dkc3HostSnapshot {
   uint8_t cpu_initialized;
   uint8_t last_hdmaen;
   uint8_t memsel;
+  /* Occupies a previously zeroed trailing padding byte so snapshot size
+   * stays identical to stock DKC3 saves (where this byte is always 0). */
+  uint8_t pacifica_enabled;
 } Dkc3HostSnapshot;
 
 enum {
@@ -970,6 +974,7 @@ static void Dkc3SaveExtra(SaveLoadInfo *sli) {
   snapshot.cpu_initialized = s_cpu_initialized ? 1u : 0u;
   snapshot.last_hdmaen = g_snesrecomp_last_hdmaen;
   snapshot.memsel = g_memsel;
+  snapshot.pacifica_enabled = Dkc3PacificaEnabled() ? 1u : 0u;
   sli->func(sli, &snapshot, sizeof snapshot);
 }
 
@@ -977,6 +982,13 @@ static void Dkc3LoadExtra(SaveLoadInfo *sli, uint32_t version) {
   (void)version;
   Dkc3HostSnapshot snapshot;
   sli->func(sli, &snapshot, sizeof snapshot);
+  const uint8_t current_pacifica = Dkc3PacificaEnabled() ? 1u : 0u;
+  if (snapshot.pacifica_enabled != current_pacifica) {
+    fprintf(stderr,
+            "warning: save state mode (%s) differs from active session (%s)\n",
+            snapshot.pacifica_enabled ? "Project: Pacifica" : "vanilla DKC3",
+            current_pacifica ? "Project: Pacifica" : "vanilla DKC3");
+  }
   g_cpu = snapshot.cpu;
   g_cpu.ram = g_ram;
   s_resume_pc = snapshot.resume_pc;
@@ -3546,6 +3558,40 @@ void RunOneFrameOfGame_Internal(void) {
 
 void ResetSpritesFunc(int first) {
   (void)first;
+}
+
+void Dkc3PacificaConfigureRuntime(void) {
+  if (Dkc3PacificaEnabled()) {
+    size_t count = 0;
+    const uint32_t *exclusions = Dkc3PacificaBounceExclusions(&count);
+    interp_bridge_set_lle_bounce_exclusions(exclusions, count);
+  } else {
+    interp_bridge_set_lle_bounce_exclusions(NULL, 0);
+  }
+}
+
+uint16_t Dkc3PacificaLookupSpriteDataX(CpuState *cpu, uint16_t vanilla_value) {
+  if (!Dkc3PacificaEnabled() || !cpu || !g_rom)
+    return vanilla_value;
+  enum { kHookPcOffset = 0x3BA64Cu, kHookReturnPc24 = 0xBBA64Fu };
+  const uint32_t rom_size =
+      g_snes && g_snes->cart ? (uint32_t)g_snes->cart->romSize : 0u;
+  if (rom_size < kHookPcOffset + 4u || g_rom[kHookPcOffset] != 0x22u)
+    return vanilla_value;
+  const uint32_t target =
+      (uint32_t)g_rom[kHookPcOffset + 1u] |
+      ((uint32_t)g_rom[kHookPcOffset + 2u] << 8) |
+      ((uint32_t)g_rom[kHookPcOffset + 3u] << 16);
+  const uint8_t saved_pb = cpu->PB;
+  cpu_write8(cpu, 0x00, cpu->S, (uint8_t)(kHookReturnPc24 >> 16));
+  cpu->S = (uint16_t)(cpu->S - 1u);
+  cpu_write8(cpu, 0x00, cpu->S, (uint8_t)((kHookReturnPc24 >> 8) & 0xFFu));
+  cpu->S = (uint16_t)(cpu->S - 1u);
+  cpu_write8(cpu, 0x00, cpu->S, (uint8_t)(kHookReturnPc24 & 0xFFu));
+  cpu->S = (uint16_t)(cpu->S - 1u);
+  (void)interp_bridge_run(cpu, target);
+  cpu->PB = saved_pb;
+  return cpu->A;
 }
 
 unsigned Dkc3FrameCounter(void) {

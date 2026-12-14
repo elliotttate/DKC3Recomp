@@ -15,6 +15,60 @@ import re
 
 INCLUDE = '#include "dkc3_video.h"'
 GAME_INCLUDE = '#include "dkc3_game.h"'
+PACIFICA_INCLUDE = '#include "dkc3_pacifica.h"'
+
+# Generated functions whose emitted basic blocks overlap a Project: Pacifica
+# ROM hook. When Pacifica mode is disabled (the default), the single
+# entry branch falls straight through to vanilla compiled C. When enabled,
+# these 43 functions tier down to the 65816 interpreter against the patched
+# in-memory ROM while the remaining 4,670+ functions stay natively compiled.
+# CODE_BBA647_M0X0 stays compiled (keeping widescreen placement scanning) and
+# wraps only its $BB:A64C sprite-table lookup below.
+PACIFICA_TIER_DOWN_FUNCS: dict[str, str] = {
+    "CODE_8089CA_M0X0": "0x8089CA",
+    "CODE_808B93_M0X0": "0x808B93",
+    "CODE_808EA8_M0X0": "0x808EA8",
+    "CODE_808EBE_M0X0": "0x808EBE",
+    "CODE_80920D_M0X0": "0x80920D",
+    "CODE_8092F2_M0X0": "0x8092F2",
+    "toboggan_main_CODE_B2B1C2_M0X0": "0xB2B1C2",
+    "toboggan_main_CODE_B2B2B5_M0X0": "0xB2B2B5",
+    "toboggan_main_CODE_B2B394_M0X0": "0xB2B394",
+    "toboggan_main_CODE_B2B503_M0X0": "0xB2B503",
+    "CODE_B2C6AC_M0X0": "0xB2C6AC",
+    "CODE_B38259_M0X0": "0xB38259",
+    "CODE_B39637_M0X0": "0xB39637",
+    "CODE_B3A6F7_M0X0": "0xB3A6F7",
+    "CODE_B3C0F4_M0X0": "0xB3C0F4",
+    "CODE_B3C2C4_M0X0": "0xB3C2C4",
+    "CODE_B3EFA0_M0X0": "0xB3EFA0",
+    "CODE_B4800C_M0X0": "0xB4800C",
+    "CODE_B4B063_M0X0": "0xB4B063",
+    "CODE_B4B909_M0X0": "0xB4B909",
+    "CODE_B4B9F3_M0X0": "0xB4B9F3",
+    "CODE_B4BBDD_M0X0": "0xB4BBDD",
+    "CODE_B4BBF7_M0X0": "0xB4BBF7",
+    "CODE_B4BC11_M0X0": "0xB4BC11",
+    "CODE_B6A5DC_M0X0": "0xB6A5DC",
+    "CODE_B6A604_M0X0": "0xB6A604",
+    "CODE_B7B000_M0X0": "0xB7B000",
+    "CODE_B7B006_M0X0": "0xB7B006",
+    "CODE_B7E49C_M0X0": "0xB7E49C",
+    "CODE_B9B84C_M0X0": "0xB9B84C",
+    "vram_payload_handler_global_M0X0": "0xBB8567",
+    "CODE_BB856D_M0X0": "0xBB856D",
+    "CODE_BB8570_M0X0": "0xBB8570",
+    "CODE_BB9644_M0X0": "0xBB9644",
+    "CODE_BB97AE_M0X0": "0xBB97AE",
+    "CODE_BB9934_M0X0": "0xBB9934",
+    "CODE_BB9EDC_M0X0": "0xBB9EDC",
+    "CODE_BBA0D1_M0X0": "0xBBA0D1",
+    "CODE_BBA154_M0X0": "0xBBA154",
+    "CODE_BBA3D6_M0X0": "0xBBA3D6",
+    "CODE_BBD42A_M0X0": "0xBBD42A",
+    "CODE_BBD51C_M0X0": "0xBBD51C",
+    "CODE_BBD52D_M0X0": "0xBBD52D",
+}
 
 
 def find_unit(generated_dir: Path, symbol: str) -> Path:
@@ -485,6 +539,86 @@ def adapt_hidden_sprite_reveal(sources: dict, generated_dir: Path) -> None:
             "wrapped for the hidden sprite reveal")
 
 
+def adapt_pacifica_overlay_guards(sources: dict, generated_dir: Path) -> None:
+    """Insert runtime-gated interpreter tier-downs for Project: Pacifica hooks.
+
+    Every guard is inert unless Dkc3PacificaEnabled() is true. Functions that
+    share a generated translation unit accumulate their edits in `sources`.
+    """
+    symbol_to_path: dict[str, Path] = {}
+    for path in sorted(generated_dir.glob("*.c")):
+        text = sources[path] if path in sources else path.read_text(encoding="utf-8")
+        for symbol in PACIFICA_TIER_DOWN_FUNCS:
+            if f"RecompReturn {symbol}(CpuState *cpu) {{" in text:
+                if symbol in symbol_to_path:
+                    raise ValueError(
+                        f"expected exactly one generated unit defining {symbol}")
+                symbol_to_path[symbol] = path
+
+    missing = sorted(set(PACIFICA_TIER_DOWN_FUNCS) - set(symbol_to_path))
+    if missing:
+        raise ValueError(
+            "Pacifica-guarded generated functions not found: " +
+            ", ".join(missing))
+
+    entry_anchor = (
+        "  if (g_recomp_stack_top >= 1) "
+        "g_cpu_entry_s[g_recomp_stack_top - 1] = _entry_s;")
+    for symbol, entry_pc in PACIFICA_TIER_DOWN_FUNCS.items():
+        path = symbol_to_path[symbol]
+        text = sources[path] if path in sources else path.read_text(encoding="utf-8")
+        text = add_include(text, PACIFICA_INCLUDE)
+        header = f"RecompReturn {symbol}(CpuState *cpu) {{"
+        start = text.find(header)
+        if start < 0:
+            raise ValueError(f"could not locate function header for {symbol}")
+        next_fn = text.find("\nRecompReturn ", start + len(header))
+        end = next_fn if next_fn >= 0 else len(text)
+        body = text[start:end]
+        guard = (
+            f"  if (Dkc3PacificaEnabled()) {{\n"
+            f"    RecompReturn _pr = interp_tier_dispatch_tail("
+            f"cpu, {entry_pc}u, {entry_pc}u, _entry_s, _hrv);\n"
+            f"    RecompStackPop();\n"
+            f"    return _pr;\n"
+            f"  }}"
+        )
+        if guard in body:
+            if body.count(guard) != 1:
+                raise ValueError(
+                    f"ambiguous existing Pacifica tier-down in {symbol}")
+            sources[path] = text
+            continue
+        if body.count(entry_anchor) != 1:
+            raise ValueError(
+                f"expected one entry stack anchor in {symbol}; "
+                f"found {body.count(entry_anchor)}")
+        body = body.replace(entry_anchor, entry_anchor + "\n" + guard, 1)
+        sources[path] = text[:start] + body + text[end:]
+
+
+def adapt_pacifica_sprite_lookup(text: str) -> str:
+    """Wrap $BB:A64C's sprite-table read in CODE_BBA647_M0X0 for Pacifica.
+
+    Keeps CODE_BBA647_M0X0 compiled so widescreen placement scanning
+    (Dkc3PlacementScanBegin/Next) stays active in World 9 levels.
+    """
+    already = re.compile(
+        r"Dkc3PacificaLookupSpriteDataX\(\s*cpu,\s*cpu_read16\([^;\n]*0xfe0000[^;\n]*\)\s*\)")
+    if len(already.findall(text)) == 1:
+        return text
+    if already.search(text):
+        raise ValueError("ambiguous existing Pacifica sprite lookup in CODE_BBA647_M0X0")
+    pattern = re.compile(
+        r"(uint16\s+\w+\s*=\s*)(cpu_read16\([^;\n]*0xfe0000[^;\n]*\))(;)")
+    text, count = pattern.subn(
+        r"\1Dkc3PacificaLookupSpriteDataX(cpu, \2)\3", text)
+    if count != 1:
+        raise ValueError(
+            f"expected one 0xfe0000 read in CODE_BBA647_M0X0; found {count}")
+    return text
+
+
 def apply_overrides(generated_dir: Path) -> list[Path]:
     """Widen DKC3's object activation and sprite culls to the presented view.
 
@@ -509,10 +643,12 @@ def apply_overrides(generated_dir: Path) -> list[Path]:
 
     scan = add_include(scan_path.read_text(encoding="utf-8"))
     scan = add_include(scan, GAME_INCLUDE)
+    scan = add_include(scan, PACIFICA_INCLUDE)
     scan = wrap_single_read(
         scan, "0x15fe", "Dkc3PlacementScanBegin", "cpu->X")
     scan = wrap_single_read(
         scan, "0x7e4180", "Dkc3PlacementScanNext")
+    scan = adapt_pacifica_sprite_lookup(scan)
     sources[scan_path] = scan
     adapt_music_transition(sources, generated_dir)
     adapt_palette_overflow(sources, generated_dir)
@@ -536,6 +672,7 @@ def apply_overrides(generated_dir: Path) -> list[Path]:
             "renderer cull blocks not found: " + ", ".join(sorted(missing)))
     adapt_grid_renderer(sources, generated_dir)
     adapt_hidden_sprite_reveal(sources, generated_dir)
+    adapt_pacifica_overlay_guards(sources, generated_dir)
 
     changed = []
     for path, text in sorted(sources.items()):

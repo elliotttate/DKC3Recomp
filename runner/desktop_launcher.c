@@ -1,12 +1,22 @@
 #include "desktop_launcher.h"
 
+#include "dkc3_pacifica.h"
 #include "dkc3_video.h"
 #include "launcher_profile.h"
 
 #include <SDL.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+
+#ifdef _WIN32
+#include <direct.h>
+#define DKC3_LAUNCHER_MKDIR(path) _mkdir(path)
+#else
+#include <sys/stat.h>
+#define DKC3_LAUNCHER_MKDIR(path) mkdir(path, 0755)
+#endif
 
 #ifndef DKC3_RELEASE_VERSION
 #define DKC3_RELEASE_VERSION "dev"
@@ -127,7 +137,11 @@ void Dkc3LauncherSettingsDefault(RecompLauncherCSettings *settings) {
   settings->player_src[1] = 2;
   settings->deadzone[0] = 24;
   settings->deadzone[1] = 24;
+  settings->skip_launcher = 0;
   settings->assist_tools = 0;
+  settings->rom_patch_enabled = 0;
+  settings->rom_patch_path[0] = '\0';
+  settings->rom_patch_source_path[0] = '\0';
   const int keyboard[kDkc3BindingCount] = {
       SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT,
       SDL_SCANCODE_RIGHT, SDL_SCANCODE_X, SDL_SCANCODE_Z,
@@ -168,8 +182,19 @@ void Dkc3LauncherSettingsLoad(RecompLauncherCSettings *settings) {
   if (!file) return;
   bool saw_aspect_index = false;
   int legacy_widescreen = -1;
-  char line[128];
+  char line[640];
   while (fgets(line, sizeof line, file)) {
+    line[strcspn(line, "\r\n")] = '\0';
+    if (strncmp(line, "RomPatchPath=", 13) == 0) {
+      (void)snprintf(settings->rom_patch_path, sizeof settings->rom_patch_path,
+                     "%s", line + 13);
+      continue;
+    }
+    if (strncmp(line, "RomPatchSourcePath=", 19) == 0) {
+      (void)snprintf(settings->rom_patch_source_path,
+                     sizeof settings->rom_patch_source_path, "%s", line + 19);
+      continue;
+    }
     char key[48];
     int value = 0;
     if (sscanf(line, "%47[^=]=%d", key, &value) != 2) continue;
@@ -231,6 +256,8 @@ void Dkc3LauncherSettingsLoad(RecompLauncherCSettings *settings) {
       settings->skip_launcher = value != 0;
     else if (strcmp(key, "AssistTools") == 0)
       settings->assist_tools = value != 0;
+    else if (strcmp(key, "RomPatchEnabled") == 0)
+      settings->rom_patch_enabled = value != 0;
     else {
       int player = 0;
       int binding = 0;
@@ -287,7 +314,8 @@ bool Dkc3LauncherSettingsSave(const RecompLauncherCSettings *settings) {
                     "AudioFrequency=%d\n"
                     "Volume=%d\nPlayer1Source=%d\nPlayer2Source=%d\n"
                     "Player1Deadzone=%d\nPlayer2Deadzone=%d\n"
-                    "SkipLauncher=%d\nAssistTools=%d\n",
+                    "SkipLauncher=%d\nAssistTools=%d\n"
+                    "RomPatchEnabled=%d\nRomPatchPath=%s\n",
                     ClampInt(settings->window_scale, 1, 4),
                     ClampInt(settings->fullscreen, 0, 2),
                     ClampInt(settings->renderer, 0, 1),
@@ -315,7 +343,9 @@ bool Dkc3LauncherSettingsSave(const RecompLauncherCSettings *settings) {
                     ClampInt(settings->deadzone[0], 0, 100),
                     ClampInt(settings->deadzone[1], 0, 100),
                     settings->skip_launcher != 0,
-                    settings->assist_tools != 0) > 0;
+                    settings->assist_tools != 0,
+                    settings->rom_patch_enabled != 0,
+                    settings->rom_patch_path) > 0;
   for (int player = 0; ok && player < 2; player++) {
     for (int binding = 0; ok && binding < kDkc3BindingCount; binding++) {
       ok = fprintf(file, "Player%dKey%d=%d\nPlayer%dPad%d=%d\n",
@@ -371,6 +401,12 @@ void Dkc3LauncherSetAssetsPath(const char *path) {
   (void)snprintf(s_assets_path, sizeof s_assets_path, "%s", path);
 }
 
+static void EnsurePatchCacheDirectory(void) {
+  if (DKC3_LAUNCHER_MKDIR("saves") != 0 && errno != EEXIST)
+    return;
+  (void)DKC3_LAUNCHER_MKDIR(DKC3_PACIFICA_PATCH_CACHE_DIR);
+}
+
 int Dkc3LauncherRun(RecompLauncherCSettings *settings,
                     const char *initial_rom, char *selected_rom,
                     size_t selected_capacity,
@@ -383,7 +419,11 @@ int Dkc3LauncherRun(RecompLauncherCSettings *settings,
       0x2b, 0x3a, 0x11, 0xad, 0xcc, 0xae, 0xaf, 0xa1,
       0x8e, 0x3c, 0x33, 0x9b, 0x37, 0x94, 0xa3, 0x2b,
   }};
+  static const char *const known_sha1_hex[] = {
+      "d737e90d91dba8620fd5c2985eb6ff2cda7f23f9",
+  };
   if (!settings || !selected_rom || selected_capacity == 0) return 1;
+  EnsurePatchCacheDirectory();
   RecompLauncherCGameInfo game;
   RecompLauncherCSettings defaults;
   memset(&game, 0, sizeof game);
@@ -395,6 +435,8 @@ int Dkc3LauncherRun(RecompLauncherCSettings *settings,
   game.has_expected_crc = 1;
   game.known_sha256 = known_sha256;
   game.num_known_sha256 = sizeof known_sha256 / sizeof known_sha256[0];
+  game.known_sha1_hex = known_sha1_hex;
+  game.num_known_sha1 = sizeof known_sha1_hex / sizeof known_sha1_hex[0];
   game.widescreen_supported = 0;
   static const char *const aspect_labels[] = {
       "4:3 (Native)", "16:10 (Widescreen)", "16:9 (Widescreen)",
@@ -413,7 +455,23 @@ int Dkc3LauncherRun(RecompLauncherCSettings *settings,
   game.renderer_labels = renderer_labels;
   game.num_renderers = (int)renderer_count;
   game.num_players = 2;
-  game.sram_path = "saves/save.srm";
+  game.sram_path =
+      (settings->rom_patch_enabled && settings->rom_patch_path[0])
+          ? DKC3_PACIFICA_SRAM_PATH
+          : "saves/save.srm";
+  /* recomp-ui's dashboard renders the top-right "Mods" button only when
+   * game.mods is non-NULL under RECOMP_UI_ENABLE_MODS=1, while draw_mods()
+   * displays the ROM Patch card and skips the package list when package
+   * callbacks are NULL. */
+  static const RecompLauncherCModProvider rom_patch_mods = {0};
+  game.mods = &rom_patch_mods;
+  game.rom_patch_supported = 1;
+  game.rom_patch_cache_dir = DKC3_PACIFICA_PATCH_CACHE_DIR;
+  game.rom_patch_note =
+      "Optional gameplay expansion (disabled by default): import a "
+      "Project: Pacifica .bps/.ips patch for a new game to add World 9 "
+      "(Pacifica) with rebalanced progression and isolated saves under "
+      "saves/pacifica/. Vanilla saves remain untouched.";
   game.hide_rebind = 0;
   game.settings_bindings = 1;
   game.has_assist_tools = 1;

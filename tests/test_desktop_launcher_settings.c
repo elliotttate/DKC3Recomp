@@ -33,7 +33,11 @@ int main(void) {
   RecompLauncherCSettings settings;
   Dkc3LauncherSettingsDefault(&settings);
   if (Check(Dkc3LauncherHaptics() == 1,
-            "haptics did not default to enabled"))
+            "haptics did not default to enabled") ||
+      Check(settings.rom_patch_enabled == 0,
+            "ROM patch gameplay option did not default to disabled") ||
+      Check(settings.rom_patch_path[0] == '\0',
+            "ROM patch path did not default to empty"))
     return 1;
   if (Check(Dkc3LauncherKongBadges() == 1,
             "KONG badges did not default to enabled"))
@@ -48,6 +52,9 @@ int main(void) {
   Dkc3LauncherSetKongBadges(0);
   Dkc3LauncherSetPauseCrateSpawn(1);
   Dkc3LauncherSetShowHiddenObjects(1);
+  settings.rom_patch_enabled = 1;
+  (void)snprintf(settings.rom_patch_path, sizeof settings.rom_patch_path,
+                 "%s", "/path/with spaces/Project_Pacifica.bps");
   if (Check(Dkc3LauncherSettingsSave(&settings),
             "launcher settings could not be saved"))
     return 1;
@@ -56,6 +63,8 @@ int main(void) {
   Dkc3LauncherSetKongBadges(1);
   Dkc3LauncherSetPauseCrateSpawn(0);
   Dkc3LauncherSetShowHiddenObjects(0);
+  settings.rom_patch_enabled = 0;
+  settings.rom_patch_path[0] = '\0';
   Dkc3LauncherSettingsLoad(&settings);
   if (Check(Dkc3LauncherHaptics() == 0,
             "saved haptics setting was not restored") ||
@@ -64,7 +73,12 @@ int main(void) {
       Check(Dkc3LauncherPauseCrateSpawn() == 1,
             "saved pause crate spawn setting was not restored") ||
       Check(Dkc3LauncherShowHiddenObjects() == 1,
-            "saved show hidden objects setting was not restored"))
+            "saved show hidden objects setting was not restored") ||
+      Check(settings.rom_patch_enabled == 1,
+            "saved ROM patch toggle was not restored") ||
+      Check(strcmp(settings.rom_patch_path,
+                   "/path/with spaces/Project_Pacifica.bps") == 0,
+            "saved ROM patch path was not restored"))
     return 1;
 
   FILE *file = fopen(config, "r");
@@ -82,6 +96,12 @@ int main(void) {
             "saved launcher config omitted pause crate spawn") ||
       Check(strstr(contents, "ShowHiddenObjects=1\n") != NULL,
             "saved launcher config omitted show hidden objects") ||
+      Check(strstr(contents, "RomPatchEnabled=1\n") != NULL,
+            "saved launcher config omitted RomPatchEnabled") ||
+      Check(strstr(contents,
+                   "RomPatchPath=/path/with spaces/Project_Pacifica.bps\n") !=
+                NULL,
+            "saved launcher config omitted RomPatchPath") ||
       Check(remove(config) == 0, "test launcher config could not be removed"))
     return 1;
   return 0;

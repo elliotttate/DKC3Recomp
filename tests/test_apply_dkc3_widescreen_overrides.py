@@ -29,11 +29,28 @@ RecompReturn CODE_BBAAD4_M0X0(CpuState *cpu) {
 SCAN_FIXTURE = """\
 #include "funcs.h"
 RecompReturn CODE_BBA647_M0X0(CpuState *cpu) {
+  L_A647_M0X0:
+    uint16 _v4 = cpu_read16(cpu, (uint8)((((uint32)0xfe0000 + (uint32)cpu->X)) >> 16), (uint16)(((uint32)0xfe0000 + (uint32)cpu->X)));
   L_A696_M0X0:
     uint16 _v18 = cpu_read16(cpu, (uint8)((((uint32)0x15fe + (uint32)cpu->X)) >> 16), (uint16)(((uint32)0x15fe + (uint32)cpu->X)));
   L_A6AA_M0X0:
     uint16 _v20 = cpu_read16(cpu, (uint8)((((uint32)0x7e4180 + (uint32)cpu->X)) >> 16), (uint16)(((uint32)0x7e4180 + (uint32)cpu->X)));
 }
+"""
+
+
+def pacifica_unit(symbol: str, entry_pc: str) -> str:
+    return f"""\
+#include "funcs.h"
+RecompReturn {symbol}(CpuState *cpu) {{
+  uint16 _entry_s = cpu->S;
+  uint8 _hrv = cpu->host_return_valid;
+  if (g_recomp_stack_top >= 1) g_cpu_entry_s[g_recomp_stack_top - 1] = _entry_s;
+  L_{entry_pc[4:]}_M0X0:
+    cpu_trace_block(cpu, {entry_pc});
+    RecompStackPop();
+    return RECOMP_RETURN_NORMAL;
+}}
 """
 
 
@@ -173,6 +190,9 @@ RecompReturn request_palette_direct_M0X0(CpuState *cpu) {
 
 TRUNK_FIXTURE = """#include "funcs.h"
 RecompReturn CODE_B3C0F4_M0X0(CpuState *cpu) {
+  uint16 _entry_s = cpu->S;
+  uint8 _hrv = 0;
+  if (g_recomp_stack_top >= 1) g_cpu_entry_s[g_recomp_stack_top - 1] = _entry_s;
   L_C19C_M0X0:
     cpu_trace_block(cpu, 0xB3C19C);
     uint16 _v50 = cpu_read_a16(cpu);
@@ -213,6 +233,12 @@ class WidescreenOverrideTests(unittest.TestCase):
             (generated / f"renderer{index}.c").write_text(
                 renderer_unit(f"CODE_{entry[2:]}_M0X0", entry, address),
                 encoding="utf-8")
+        for index, (symbol, entry_pc) in enumerate(
+                sorted(MODULE.PACIFICA_TIER_DOWN_FUNCS.items())):
+            if symbol == "CODE_B3C0F4_M0X0":
+                continue
+            (generated / f"pacifica{index:02d}.c").write_text(
+                pacifica_unit(symbol, entry_pc), encoding="utf-8")
         return generated
 
     def test_applies_expected_adaptations_and_is_idempotent(self):
@@ -228,6 +254,10 @@ class WidescreenOverrideTests(unittest.TestCase):
             for name in ("compare.c", "scan.c"):
                 self.assertIn(MODULE.INCLUDE, first[name])
             self.assertIn(MODULE.GAME_INCLUDE, first["scan.c"])
+            self.assertIn(MODULE.PACIFICA_INCLUDE, first["scan.c"])
+            self.assertEqual(
+                first["scan.c"].count(
+                    "Dkc3PacificaLookupSpriteDataX(cpu, cpu_read16"), 1)
             self.assertIn(MODULE.GAME_INCLUDE, first["music.c"])
             self.assertEqual(
                 first["music.c"].count(
@@ -327,6 +357,15 @@ class WidescreenOverrideTests(unittest.TestCase):
                 "cpu_write_a_m(cpu, (uint16)(Dkc3VideoPromoteOamXHigh(_v135)));",
                 first["draw.c"])
             self.assertIn("cpu_write_a_m(cpu, (uint16)(_v93));", first["draw.c"])
+            pacifica_files = [text for name, text in first.items()
+                              if name.startswith("pacifica")]
+            self.assertEqual(len(pacifica_files),
+                             len(MODULE.PACIFICA_TIER_DOWN_FUNCS) - 1)
+            for text in [*pacifica_files, first["trunk.c"]]:
+                self.assertIn(MODULE.PACIFICA_INCLUDE, text)
+                self.assertEqual(text.count("if (Dkc3PacificaEnabled()) {"), 1)
+                self.assertEqual(
+                    text.count("interp_tier_dispatch_tail(cpu, "), 1)
 
     def test_fails_closed_when_a_cull_site_is_missing(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -406,7 +445,6 @@ class WidescreenOverrideTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "BB:95E6"):
                 MODULE.apply_overrides(generated)
 
-
     def test_fails_closed_when_trunk_window_anchor_moves(self):
         with tempfile.TemporaryDirectory() as directory:
             generated = self.make_generated_dir(Path(directory))
@@ -424,6 +462,22 @@ class WidescreenOverrideTests(unittest.TestCase):
                 TRUNK_FIXTURE.replace("(0x2129), _v58", "(0x2127), _v58"),
                 encoding="utf-8")
             with self.assertRaisesRegex(ValueError, r"\$2129"):
+                MODULE.apply_overrides(generated)
+
+    def test_fails_closed_when_a_pacifica_function_is_missing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            generated = self.make_generated_dir(Path(directory))
+            (generated / "pacifica00.c").unlink()
+            with self.assertRaisesRegex(ValueError, "Pacifica-guarded"):
+                MODULE.apply_overrides(generated)
+
+    def test_fails_closed_when_pacifica_sprite_lookup_moves(self):
+        with tempfile.TemporaryDirectory() as directory:
+            generated = self.make_generated_dir(Path(directory))
+            scan = generated / "scan.c"
+            scan.write_text(SCAN_FIXTURE.replace("0xfe0000", "0xfd0000"),
+                            encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "0xfe0000"):
                 MODULE.apply_overrides(generated)
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 
 #include "desktop_input.h"
 #include "desktop_launcher.h"
+#include "dkc3_pacifica.h"
 #include "dkc3_video.h"
 
 #include "imgui.h"
@@ -760,6 +761,18 @@ static void DrawSettingsPage(Dkc3DesktopOverlay *overlay) {
   ImGui::PopStyleColor();
 
   ImGui::Spacing();
+  ImGui::TextUnformatted("Gameplay Expansion");
+  ImGui::Separator();
+  ImGui::Text("Active mode: %s",
+              Dkc3PacificaEnabled()
+                  ? "Project: Pacifica (World 9, saves/pacifica/)"
+                  : "Vanilla DKC3 (saves/)");
+  ImGui::TextWrapped(
+      "Optional Project: Pacifica support is disabled by default. Import or "
+      "toggle a .bps/.ips patch in the pre-boot launcher (--launcher -> Mods) "
+      "before starting a new game.");
+
+  ImGui::Spacing();
   ImGui::TextUnformatted("Hotkeys");
   ImGui::Separator();
   ImGui::BulletText("Overlay: Escape (controller: Guide or Start+Back)");
@@ -817,7 +830,8 @@ static void DrawAssistPage(Dkc3DesktopOverlay *overlay) {
   if (ImGui::Button(load_label, ImVec2(190.0f, 42.0f)))
     Dkc3DesktopOverlayModelRequest(
         &overlay->model, kDkc3OverlayActionLoadState);
-  ImGui::Text("Slot file: saves/dkc3s%d.sav",
+  ImGui::Text("Slot file: %s/dkc3s%d.sav",
+              Dkc3PacificaEnabled() ? DKC3_PACIFICA_SAVE_ROOT : "saves",
               overlay->model.selected_slot);
   ImGui::Separator();
   bool pause_crate_spawn = Dkc3LauncherPauseCrateSpawn() != 0;

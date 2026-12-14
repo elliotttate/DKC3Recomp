@@ -2,6 +2,17 @@
 # build-directory copy by scripts/apply_dkc3_runtime_patches.py.
 file: runner/src/snes/interp_bridge.c
 
+# Optional gameplay ROM overlays (Project: Pacifica) exclude the ~43 compiled
+# vanilla functions whose bodies hold patch hooks so the interpreter never
+# bounces calls or jump arrivals back into unpatched C. Expanding the fixed
+# exclusion table from 16 to 128 adds zero cost when empty (stock DKC3).
+@@ bounce-exclusions-capacity
+<<<<
+static uint32_t s_lle_bounce_exclusions[16];
+====
+static uint32_t s_lle_bounce_exclusions[128];
+>>>>
+
 # Ordinary RAM/ROM/PPU accesses need no environment lookup. Keep the
 # original presence semantics (even an empty value enables diagnostics)
 # and allow an in-process diagnostic client to change the environment.

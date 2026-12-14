@@ -122,6 +122,7 @@ class RuntimePatches(unittest.TestCase):
                 f'{predicate} && getenv("SNESRECOMP_APU_PORT_DIAG")'), 1)
             self.assertNotIn(
                 f'getenv("SNESRECOMP_APU_PORT_DIAG") && {predicate}', bridge)
+        self.assertIn("static uint32_t s_lle_bounce_exclusions[128];", bridge)
 
     def test_dsp_diagnostics_are_gated_on_the_trace_value(self):
         with tempfile.TemporaryDirectory() as temporary:

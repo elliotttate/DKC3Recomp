@@ -1323,8 +1323,17 @@ static void Dkc3ApplyPipeWaterWindows(bool active, int extra, int bias) {
     for (size_t i = 0; i < 7u; i++) {
       const size_t p = seq_off + i * 6u;
       if (g_rom[p] != 0xA9u || g_rom[p + 3u] != 0x20u ||
-          g_rom[p + 4u] != 0x41u || g_rom[p + 5u] != 0x97u)
+          g_rom[p + 4u] != 0x41u || g_rom[p + 5u] != 0x97u) {
+        static bool s_warned_vanilla_pipe_pattern = false;
+        if (!s_warned_vanilla_pipe_pattern) {
+          s_warned_vanilla_pipe_pattern = true;
+          fprintf(stderr,
+                  "warning: unexpected $B3:9656 pipe-water pattern at entry %zu; "
+                  "skipping widescreen pipe-water windows\n",
+                  i);
+        }
         return;
+      }
       const uint16_t start = (uint16_t)g_rom[p + 1u] |
                              ((uint16_t)g_rom[p + 2u] << 8);
       spans[i * 2u] = start;

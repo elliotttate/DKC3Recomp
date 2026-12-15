@@ -78,6 +78,13 @@ const char *Dkc3PauseCrateHudLabel(void);
  * enables it for headless runs. */
 void Dkc3SetShowHiddenObjectsEnabled(bool enabled);
 bool Dkc3ShowHiddenObjectsEnabled(void);
+/* Enables or disables the non-destructive Assist Tools / Cheats option that
+ * opens all overworld area maps (vanilla Worlds 1-8 and Project: Pacifica
+ * World 9), stages, bosses, caves, and Funky's Rentals vehicles while leaving
+ * genuine save progression and SRAM untouched. Off by default;
+ * DKC3_UNLOCK_ALL_LEVELS=1 also enables it for headless runs. */
+void Dkc3SetUnlockAllLevelsEnabled(bool enabled);
+bool Dkc3UnlockAllLevelsEnabled(void);
 void Dkc3DrawPpuFrame(void);
 uint32_t Dkc3ResumePc(void);
 int Dkc3LastLleResult(void);

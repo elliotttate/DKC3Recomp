@@ -48,10 +48,14 @@ int main(void) {
   if (Check(Dkc3LauncherShowHiddenObjects() == 0,
             "show hidden objects did not default to disabled"))
     return 1;
+  if (Check(Dkc3LauncherUnlockAllLevels() == 0,
+            "unlock all levels did not default to disabled"))
+    return 1;
   Dkc3LauncherSetHaptics(0);
   Dkc3LauncherSetKongBadges(0);
   Dkc3LauncherSetPauseCrateSpawn(1);
   Dkc3LauncherSetShowHiddenObjects(1);
+  Dkc3LauncherSetUnlockAllLevels(1);
   settings.rom_patch_enabled = 1;
   (void)snprintf(settings.rom_patch_path, sizeof settings.rom_patch_path,
                  "%s", "/path/with spaces/Project_Pacifica.bps");
@@ -63,6 +67,7 @@ int main(void) {
   Dkc3LauncherSetKongBadges(1);
   Dkc3LauncherSetPauseCrateSpawn(0);
   Dkc3LauncherSetShowHiddenObjects(0);
+  Dkc3LauncherSetUnlockAllLevels(0);
   settings.rom_patch_enabled = 0;
   settings.rom_patch_path[0] = '\0';
   Dkc3LauncherSettingsLoad(&settings);
@@ -74,6 +79,8 @@ int main(void) {
             "saved pause crate spawn setting was not restored") ||
       Check(Dkc3LauncherShowHiddenObjects() == 1,
             "saved show hidden objects setting was not restored") ||
+      Check(Dkc3LauncherUnlockAllLevels() == 1,
+            "saved unlock all levels setting was not restored") ||
       Check(settings.rom_patch_enabled == 1,
             "saved ROM patch toggle was not restored") ||
       Check(strcmp(settings.rom_patch_path,
@@ -96,6 +103,8 @@ int main(void) {
             "saved launcher config omitted pause crate spawn") ||
       Check(strstr(contents, "ShowHiddenObjects=1\n") != NULL,
             "saved launcher config omitted show hidden objects") ||
+      Check(strstr(contents, "UnlockAllLevels=1\n") != NULL,
+            "saved launcher config omitted unlock all levels") ||
       Check(strstr(contents, "RomPatchEnabled=1\n") != NULL,
             "saved launcher config omitted RomPatchEnabled") ||
       Check(strstr(contents,

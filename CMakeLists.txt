@@ -122,6 +122,7 @@ if(DKC3_BUILD_SNESRECOMP)
         runner/dkc3_game.c
         runner/dkc3_animal_crate_cheat.c
         runner/dkc3_show_hidden.c
+        runner/dkc3_unlock_all.c
         runner/dkc3_intro_skip.c
         runner/dkc3_kong_tracker.c
         runner/dkc3_pacifica.c
@@ -179,6 +180,7 @@ if(DKC3_BUILD_SNESRECOMP)
             runner/dkc3_game.c
             runner/dkc3_animal_crate_cheat.c
             runner/dkc3_show_hidden.c
+            runner/dkc3_unlock_all.c
             runner/dkc3_intro_skip.c
             runner/dkc3_kong_tracker.c
             runner/dkc3_pacifica.c
@@ -242,6 +244,7 @@ if(DKC3_BUILD_SNESRECOMP)
         runner/dkc3_game.c
         runner/dkc3_animal_crate_cheat.c
         runner/dkc3_show_hidden.c
+        runner/dkc3_unlock_all.c
         runner/dkc3_haptics.c
         runner/dkc3_intro_skip.c
         runner/dkc3_kong_tracker.c
@@ -630,6 +633,16 @@ if(BUILD_TESTING)
     dkc3_enable_project_warnings(test_dkc3_show_hidden)
     add_test(NAME dkc3_show_hidden COMMAND test_dkc3_show_hidden)
     set_tests_properties(dkc3_show_hidden PROPERTIES
+        LABELS "unit;native;assist")
+
+    add_executable(test_dkc3_unlock_all
+        tests/test_dkc3_unlock_all.c
+        runner/dkc3_unlock_all.c)
+    target_include_directories(test_dkc3_unlock_all PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/runner)
+    dkc3_enable_project_warnings(test_dkc3_unlock_all)
+    add_test(NAME dkc3_unlock_all COMMAND test_dkc3_unlock_all)
+    set_tests_properties(dkc3_unlock_all PROPERTIES
         LABELS "unit;native;assist")
 
     add_executable(test_dkc3_pacifica

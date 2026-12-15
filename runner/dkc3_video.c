@@ -215,6 +215,64 @@ unsigned Dkc3VideoUnclampedTrunkWindows(const uint16_t world[4],
   return mask;
 }
 
+bool Dkc3VideoPipeWaterSurfaceVisible(uint16_t camera_y, uint16_t water_y) {
+  return (uint16_t)(camera_y - water_y + 0x00F0u) < 0x0108u;
+}
+
+unsigned Dkc3VideoUnclampedPipeWaterWindows(const uint16_t *span_pairs,
+                                            size_t span_count,
+                                            uint16_t camera,
+                                            int extra,
+                                            int bias,
+                                            const uint8_t regs[4],
+                                            int16_t edges[4]) {
+  if (!span_pairs || span_count == 0 || !regs || !edges || extra <= 0)
+    return 0;
+  uint8_t expected_regs[4] = {255u, 0u, 255u, 0u};
+  int16_t native_edges[4] = {255, 0, 255, 0};
+  int emitted = 0;
+  for (size_t i = 0; i < span_count && emitted < 2; i++) {
+    const int left = (int)(int16_t)(uint16_t)(span_pairs[i * 2u] - camera);
+    const int right =
+        (int)(int16_t)(uint16_t)(span_pairs[i * 2u + 1u] - camera);
+    if (right < 0 || left >= kDkc3VideoNativeWidth)
+      continue;
+    expected_regs[emitted * 2] = (uint8_t)Dkc3VideoClampInt(left, 0, 255);
+    expected_regs[emitted * 2 + 1] = (uint8_t)Dkc3VideoClampInt(right, 0, 255);
+    native_edges[emitted * 2] = (int16_t)left;
+    native_edges[emitted * 2 + 1] = (int16_t)right;
+    emitted++;
+  }
+  if (regs[0] != expected_regs[0] || regs[1] != expected_regs[1] ||
+      regs[2] != expected_regs[2] || regs[3] != expected_regs[3])
+    return 0;
+
+  unsigned mask = 0;
+  for (int w = 0; w < emitted; w++) {
+    edges[w * 2] = native_edges[w * 2];
+    edges[w * 2 + 1] = native_edges[w * 2 + 1];
+    mask |= 1u << w;
+  }
+  if (emitted < 2) {
+    const int view_left = -extra + bias;
+    const int view_right = kDkc3VideoNativeWidth - 1 + extra + bias;
+    for (size_t i = 0; i < span_count && emitted < 2; i++) {
+      const int left = (int)(int16_t)(uint16_t)(span_pairs[i * 2u] - camera);
+      const int right =
+          (int)(int16_t)(uint16_t)(span_pairs[i * 2u + 1u] - camera);
+      if (right >= 0 && left < kDkc3VideoNativeWidth)
+        continue;
+      if (right < view_left || left > view_right)
+        continue;
+      edges[emitted * 2] = (int16_t)left;
+      edges[emitted * 2 + 1] = (int16_t)right;
+      mask |= 1u << emitted;
+      emitted++;
+    }
+  }
+  return mask;
+}
+
 int Dkc3VideoStepPresentationBias(int presented_bias, int wanted_bias,
                                   int camera_delta) {
   const int step = wanted_bias - presented_bias;

@@ -907,6 +907,58 @@ int main(void) {
       return 1;
     }
   }
+  /* $B3:9637 pipe-water windows (Poisonous Pipeline / Dingy Drain-Pipe). */
+  {
+    const uint16_t dingy_row[] = {0x01A0u, 0x01FFu, 0x0320u, 0x037Fu,
+                                  0x0548u, 0x0657u, 0x09E0u, 0x0A3Fu};
+    int16_t edges[4];
+    /* Right edge past 255 ($0657 - $0542 = 277) clamped to 255 in W1, W2
+     * empty [255, 0]: W1 unclamps to [6, 277] so water stops at the pipe wall. */
+    const uint8_t regs_right[4] = {6u, 255u, 255u, 0u};
+    bool ok = Dkc3VideoUnclampedPipeWaterWindows(dingy_row, 4u, 0x0542u, 43, 0,
+                                                 regs_right, edges) == 1u &&
+              edges[0] == 6 && edges[1] == 277;
+    /* Left edge before 0 ($0548 - $0560 = -24) clamped to 0 in W1. */
+    const uint8_t regs_left[4] = {0u, 247u, 255u, 0u};
+    ok = ok &&
+         Dkc3VideoUnclampedPipeWaterWindows(dingy_row, 4u, 0x0560u, 43, 0,
+                                            regs_left, edges) == 1u &&
+         edges[0] == -24 && edges[1] == 247;
+    /* Second shaft lying solely inside the right margin populates empty W2. */
+    const uint16_t two_shafts[] = {0x0160u, 0x01BFu, 0x0268u, 0x02C7u};
+    const uint8_t regs_one[4] = {16u, 111u, 255u, 0u};
+    ok = ok &&
+         Dkc3VideoUnclampedPipeWaterWindows(two_shafts, 2u, 0x0150u, 43, 0,
+                                            regs_one, edges) == 3u &&
+         edges[0] == 16 && edges[1] == 111 && edges[2] == 280 &&
+         edges[3] == 375;
+    /* Biased right wall (camera $0A80, bias -43): native windows are both
+     * empty [255, 0], while shaft [$09E0, $0A3F] sits at [-160, -65], inside
+     * the biased left view [-86, -1]. */
+    const uint8_t regs_empty[4] = {255u, 0u, 255u, 0u};
+    ok = ok &&
+         Dkc3VideoUnclampedPipeWaterWindows(dingy_row, 4u, 0x0A80u, 43, -43,
+                                            regs_empty, edges) == 1u &&
+         edges[0] == -160 && edges[1] == -65;
+    /* Register mismatch fails closed. */
+    const uint8_t regs_bad[4] = {7u, 255u, 255u, 0u};
+    ok = ok && Dkc3VideoUnclampedPipeWaterWindows(dingy_row, 4u, 0x0542u, 43, 0,
+                                                  regs_bad, edges) == 0u;
+    /* Native 4:3 (extra == 0) never overrides windows. */
+    ok = ok && Dkc3VideoUnclampedPipeWaterWindows(dingy_row, 4u, 0x0542u, 0, 0,
+                                                  regs_right, edges) == 0u;
+    /* Vertical water-surface visibility gate ($B3:963A): visible when surface
+     * is on screen, hidden when fully underwater (camera $0877, water $07C5)
+     * or well above the water. */
+    ok = ok && Dkc3VideoPipeWaterSurfaceVisible(0x0795u, 0x07C5u) &&
+         Dkc3VideoPipeWaterSurfaceVisible(0x0715u, 0x07C5u) &&
+         !Dkc3VideoPipeWaterSurfaceVisible(0x0877u, 0x07C5u) &&
+         !Dkc3VideoPipeWaterSurfaceVisible(0x0600u, 0x07C5u);
+    if (!ok) {
+      fprintf(stderr, "FAIL: unclamped pipe water windows\n");
+      return 1;
+    }
+  }
   {
     const int lhs = Dkc3VideoWidth() * 7 * 10;
     const int rhs = kDkc3VideoHeight * 6 * 16;

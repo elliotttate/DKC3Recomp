@@ -353,6 +353,32 @@ unsigned Dkc3VideoUnclampedTrunkWindows(const uint16_t world[4],
                                         const uint8_t regs[4],
                                         int16_t edges[4]);
 
+/* `$B3:9637` (Poisonous Pipeline / Dingy Drain-Pipe BG3 water-surface masks)
+ * clears W1 and W2 to [255, 0] and emits up to two inclusive world-X spans
+ * [left, right] that overlap [camera, camera + 255], clamping each edge to
+ * 0..255. Without unclamped edges, a right edge clamped at 255 (or a left
+ * edge clamped at 0) auto-expands across the widescreen margin and leaks
+ * water past the pipe wall. Given `span_count` [left, right] pairs in
+ * `span_pairs`, verifies that all four live PPU registers in `regs` equal
+ * the cartridge's clamped output; if so, writes unclamped screen edges to
+ * `edges` and returns a bitmask (bit 0 W1, bit 1 W2). When a second window
+ * is unused on the native screen ([255, 0]) and another span lies solely in
+ * a visible margin ([-extra, -1] or [256, 255 + extra]), that window carries
+ * the margin span without affecting native pixels. Returns 0 on mismatch. */
+/* Mirrors `$B3:963A`'s vertical surface visibility gate: returns true iff
+ * `(uint16_t)(camera_y - water_y + 0x00F0u) < 0x0108u`. When false, the
+ * cartridge leaves W1 and W2 empty ([255, 0]) to hide BG3's 256-pixel
+ * vertically wrapped foam, so widescreen must not open margin windows. */
+bool Dkc3VideoPipeWaterSurfaceVisible(uint16_t camera_y, uint16_t water_y);
+
+unsigned Dkc3VideoUnclampedPipeWaterWindows(const uint16_t *span_pairs,
+                                            size_t span_count,
+                                            uint16_t camera,
+                                            int extra,
+                                            int bias,
+                                            const uint8_t regs[4],
+                                            int16_t edges[4]);
+
 /* False when DKC3_CULL_WIDEN=0 asks for native object and window behavior
  * beside the presented margins (the before/after switch). */
 bool Dkc3VideoCullWidenEnabled(void);

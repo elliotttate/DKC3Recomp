@@ -4129,3 +4129,154 @@ any GPLv3 code or binary level data into this repository.
     particular hardware window X-clamping (`$2126..$2129`) in Dingy Drain-Pipe
     (`$B3:9656`) and Sunken Spruce (`$B3:C0F4`).
   - macOS build (not built on this Windows/WSL host).
+
+## 2026-12-15 - Assist Tools / Cheats option: non-destructive Unlock all levels
+
+- **Decision:** Added an optional, disabled-by-default **Unlock all levels**
+  toggle under **Assist Tools / Cheats** (`UnlockAllLevels=0` in
+  `launcher.cfg`, gated behind **Enable Assist Tools / Cheats**, and
+  `DKC3_UNLOCK_ALL_LEVELS=1` for headless/CLI runs) that opens all overworld
+  area maps, stages, bosses, Banana Bird Caves, Brothers Bear cabins, Swanky's,
+  Wrinkly's, Krematoa's stages and Knautilus, Kaos Kore's cliff, and all four
+  Funky's Rentals vehicles (including the Gyrocopter) without modifying
+  `save.srm` or inflating completion percentage when turned off.
+- **Cartridge facts verified from the USA ROM (banks `$80`, `$B2`, `$B4`) and
+  Project: Pacifica (World 9 `$06B0..$06BF`):**
+  - Direct-page `$004E` (24-bit, installed by `$80:8003` before yielding at
+    `WAI`) identifies the upcoming frame's scene: `$B4:B087` (overworld init),
+    `$B4:B179` (overworld main loop), `$B4:807B` with `($05E3 & $FF) == $02`
+    (Funky's Rentals init), and `$B4:813A` (Funky's Rentals main loop).
+  - `$0611` bits `$0400 | $0800 | $1000 | $2000` (`$3C00`) populate Motor Boat,
+    Hover Craft, Turbo Ski, and Gyrocopter in Funky's Rentals (`$B4:A372`).
+  - `$0633`, `$0635..$068C`, and `$068F..$0696` hold vanilla node/world
+    progress bytes (bit 0 = unlocked/enterable; completion % at `$80:B18E`
+    counts cleared bit 1 and bonus bits `$1C` and ignores bit 0). `$0656`
+    (Knautilus) has bit 7 set at new game, and bit 2 (`$04`) takes the allow
+    branch at `$B4:BA89` for Krematoa Path 9 (Boomer's -> Knautilus) while
+    keeping `$05FF` within the valid 0..5 index range of `$B2:DE3D`.
+  - `$05FD` bits `$0002` (Cotton-Top Cove waterfall to Squirt's Showdown,
+    `$B4:C020`), `$0100` (Krematoa volcano/Knautilus, `$B4:C36D`), and `$0800`
+    (Kaos Kore cliff, `$B4:C9A0`) open the overworld terrain gates. Vanilla
+    Main Map init (`$B4:C9A0`) additionally tests `$0694 & $02` (Razor Ridge
+    beaten), so that bit is pulsed only during the single vanilla Main Map init
+    frame (`$B4:B087`, `$05E5 == 0`) and stripped immediately afterward so
+    Razor Ridge retains its true Kremling/Kong flagpole.
+  - `$1C65` caches the occupied node's progress byte on the overworld;
+    `$B4:B84B` tests bit 1 (`$02`) to allow walking past unbeaten stages. It is
+    overlaid only during `$B4:B179` (never inside Funky's, which reuses
+    `$1C65`).
+  - In Project: Pacifica mode, `$06B0..$06B7` (`$01`) and `$06B8..$06B9`
+    (`$81`) open World 9's Main Map flag, all six stages, Barbos's Barrier,
+    Swanky's, and Wrinkly's.
+- **Non-destructive design (`runner/dkc3_unlock_all.h`,
+  `runner/dkc3_unlock_all.c`, `runner/dkc3_game.c`):**
+  - `Dkc3UnlockAllBeginFrame` applies only missing (`0 -> 1`) synthetic bits
+    immediately before executing an eligible overworld or Funky's CPU frame,
+    and `Dkc3UnlockAllEndFrame` strips them immediately after the frame yields
+    at `WAI` (preserving bit 0 only on stages that genuinely gained cleared
+    bit 1 during the frame). Because WRAM is restored before `Dkc3RunOneFrame`
+    returns, quick saves, rewind snapshots, KONG letter tracking, File Select,
+    levels, Wrinkly's Save Cave, and `save.srm` never contain synthetic bits,
+    and the overlay works identically across compiled C and 65816 LLE
+    routines (including Project: Pacifica).
+- **Verified (Windows x64 Release, MSVC 19.44, IPO on):**
+  - `ctest -C Release --output-on-failure`: **36/36 passed**, including new
+    `dkc3_unlock_all` unit test (no ROM required) and updated
+    `desktop_launcher_settings` (`UnlockAllLevels` default `0` + persistence).
+  - Headless 600-frame vanilla boot with `DKC3_UNLOCK_ALL_LEVELS=0` vs unset:
+    byte-identical `frame_sha256` (`9a875cad...`) and `wram_sha256`
+    (`ae15d36b...`).
+  - Headless 2450-frame New Game -> Northern Kremisphere Main Map (`$B4:B179`,
+    `$05E5 == 0`) in both vanilla and Project: Pacifica: with
+    `DKC3_UNLOCK_ALL_LEVELS=1`, Kaos Kore cliff collision `$7E:86D7..$86DB`
+    cleared from `5151515151` to `0000000000` and Main Map rendering updated
+    while post-frame persistent WRAM (`$068F..$0696`, `$06B0..$06B9`, `$0611`,
+    `$05FD`, `$05FF`) remained identical to the `=0` baseline.
+  - Live SDL2 `16:9` 180-frame smoke runs (`DKC3RecompSDL.exe`) with
+    `DKC3_UNLOCK_ALL_LEVELS=1` in both vanilla and Project: Pacifica:
+    `result=desktop_completed frames=180 rewind_restore=passed fast_forward=passed save_load=passed host=sdl2`.
+- **Not yet verified:**
+  - Interactive manual walkthrough of all nine worlds (Worlds 1–8 + Pacifica
+    World 9) and Funky's Gyrocopter menu in the live GUI.
+  - macOS build (not built on this Windows/WSL host).
+
+## 2026-12-15 - Widescreen unclamped BG3 pipe-water windows ($B3:9637 / Dingy Drain-Pipe)
+
+- **Trigger:** Project: Pacifica release save state `dkc3s2.sav` (Dingy
+  Drain-Pipe `$003F`, World 9, `camera = ($0542, $0795)`, `water_y = $07C5`,
+  row 54). In `16:9` and `21:9`, the bright green BG3 water surface spilled
+  past the right pipe wall into the dark rock margin.
+- **Root cause:** `$B3:9637` (vanilla Poisonous Pipeline's 7 hardcoded pipe
+  shafts and Project: Pacifica's `Pacifica_DingyWaterWinHook` per-row span
+  table via the `JSL` at `$B3:9656`) clamps each open-pipe world-X span
+  `[left - camera_x, right - camera_x]` to `0..255` before writing `$2126..$2129`.
+  At `camera_x = $0542`, the room's span `[$0548, $0657]` became `[6, 277]` and
+  clamped to `W1 = [6, 255]`, `W2 = [255, 0]`. Without an unclamped window
+  override, the widescreen PPU auto-expanded `255` across the entire right
+  margin.
+- **Fix (`runner/dkc3_video.h`, `runner/dkc3_video.c`, `runner/dkc3_game.c`):**
+  - Added pure, self-verifying `Dkc3VideoUnclampedPipeWaterWindows(...)` that
+    reproduces `$B3:9637`'s clamping over a list of `[left, right]` world-X
+    spans, requires all four live PPU registers (`W1L, W1R, W2L, W2R`) to
+    match byte-for-byte before activating, and passes the unclamped screen
+    edges to `Dkc3PpuSetWsWindowUnclamped` (also allowing an unused `W2 =
+    [255, 0]` to carry a neighboring margin-only shaft without affecting
+    native pixels).
+  - Added `Dkc3ApplyPipeWaterWindows` in `runner/dkc3_game.c` for both vanilla
+    Poisonous Pipeline (`$003F`) and Project: Pacifica Dingy Drain-Pipe
+    (`$003F` main / `$0094` bonus room 1, reading the per-row span table
+    dynamically from the in-memory patched ROM via the `JSL` at `$B3:9656`).
+  - Gated behind `Dkc3VideoCullWidenEnabled()` (`DKC3_CULL_WIDEN=0` disables
+    it for before/after comparisons) and inactive at native `4:3`.
+- **Verified (Windows x64 Release, MSVC 19.44, IPO on):**
+  - Unit tests (`dkc3_video`, `dkc3_unlock_all`, `dkc3_pacifica`,
+    `supplied_rom_headless_boot`): all passed, including five new pipe-water
+    window assertions in `tests/test_dkc3_video.c`.
+  - Native `4:3` oracle on `dkc3s2.sav`: bit-identical before and after
+    (`frame_sha256=e9bd8d79c9aa7d111705da15c51b26a4faba188f86811aeae603ab3a70da44b7`,
+    identical WRAM, VRAM, and OAM hashes).
+  - Zoomed `3x` right-margin crop in `16:9` and full `21:9` render on
+    `dkc3s2.sav`: BG3 water foam now terminates cleanly at the right pipe
+    wall (`x = 320` in `16:9`, symmetric with the left wall) with zero spill
+    into the right margin.
+  - Follow-up moving-camera verification (`camera_x = $09ED -> $09F0`,
+    `hscroll[0] = $01ED`, `bias = -25`, `w1 = [0, 82]`): switched
+    `Dkc3ApplyPipeWaterWindows` to match against the rendered terrain phase
+    `Dkc3VideoTerrainShadowX(s_terrain_phase_h, wram_camera)` first (with WRAM
+    camera fallback) so `$B3:9637`'s NMI-latched windows stay verified while
+    the camera moves; `4:3` oracle stayed bit-identical
+    (`frame_sha256=0d75b05180e28b67d84d786b093d4ba79947b4aa86f79ff538575d47ad9d4dab`)
+    and zoomed `3x` left-margin `16:9` and `21:9` renders stop cleanly at the
+    left pipe wall with zero water peeking through.
+  - Follow-up biased-wall verification (`dkc3s0.sav`, `camera_x = $0A80`,
+    `bias = -43`, `w1 = w2 = [255, 0]`): updated
+    `Dkc3VideoUnclampedPipeWaterWindows` to use biased visible bounds
+    `[-extra + bias, 255 + extra + bias]` so shafts sitting only inside a
+    biased margin (`[$09E0, $0A3F]` at `[-160, -65]`) still receive their BG3
+    water-surface window; `4:3` oracle stayed bit-identical
+    (`frame_sha256=4514fea0b15903c4ad014dbfc981cf7f267ca48b0d37f6b671b9ffeefa2a5f49`)
+    and `16:9`/`21:9` renders restore the missing water surface cleanly.
+  - Follow-up underwater vertical-gate verification (`dkc3s0.sav`,
+    `camera = ($08D8, $0877)`, `water_y = $07C5`, `vscroll[2] = $00BF`,
+    `w1 = w2 = [255, 0]`): added `Dkc3VideoPipeWaterSurfaceVisible(camera_y, water_y)`
+    reproducing `$B3:963A`'s `(uint16_t)(camera_y - water_y + 0x00F0u) < 0x0108u`
+    gate so `Dkc3ApplyPipeWaterWindows` does not emit margin-only shaft windows
+    when the water surface is off-screen above/below (which exposed BG3's
+    vertically wrapped foam strip in the middle of the right margin). Added
+    four assertions in `tests/test_dkc3_video.c` (`dkc3_video` passed),
+    verified `4:3` oracle bit-identical
+    (`frame_sha256=f59fa8ae34b7ce5df7f77a4d75e67397a1155ec3f4603464ebbe5f9c60398d42`,
+    identical WRAM, VRAM, and OAM hashes), and visually verified `16:9`
+    (with `3x` right-margin crop) and `21:9` renders show zero wrapped
+    water-surface foam.
+
+## 2026-12-15 - Always-on left analog stick alongside D-pad
+
+- **Change (`runner/desktop_input.c`, `tests/test_desktop_input.c`):**
+  `Dkc3MapGamepadBindings` now always ORs the left analog stick
+  (`SDL_CONTROLLER_AXIS_LEFTX` / `LEFTY`, honoring each player's configured
+  deadzone) onto SNES Up/Down/Left/Right alongside the bound D-pad buttons,
+  unless a stick axis direction was explicitly bound to a non-directional
+  button (`4..11`).
+- **Verified:** Windows x64 Release rebuild (`DKC3RecompSDL.exe`,
+  `DKC3Recomp.exe`, `test_desktop_input`) and full CTest suite.

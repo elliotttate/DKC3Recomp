@@ -1,6 +1,7 @@
 #include "dkc3_game.h"
 #include "dkc3_animal_crate_cheat.h"
 #include "dkc3_show_hidden.h"
+#include "dkc3_unlock_all.h"
 #include "dkc3_hdma.h"
 #include "dkc3_intro_skip.h"
 #include "dkc3_kong_tracker.h"
@@ -855,6 +856,8 @@ static void Dkc3RunPauseCrateSpawn(void) {
 
 static bool s_show_hidden_objects;
 static int s_show_hidden_env = -1;
+static bool s_unlock_all_levels;
+static int s_unlock_all_env = -1;
 
 void Dkc3SetShowHiddenObjectsEnabled(bool enabled) {
   s_show_hidden_objects = enabled;
@@ -866,6 +869,17 @@ bool Dkc3ShowHiddenObjectsEnabled(void) {
         Dkc3ShowHiddenEnabledFromEnv(getenv("DKC3_SHOW_HIDDEN_OBJECTS")) ? 1
                                                                           : 0;
   return s_show_hidden_objects || s_show_hidden_env != 0;
+}
+
+void Dkc3SetUnlockAllLevelsEnabled(bool enabled) {
+  s_unlock_all_levels = enabled;
+}
+
+bool Dkc3UnlockAllLevelsEnabled(void) {
+  if (s_unlock_all_env < 0)
+    s_unlock_all_env =
+        Dkc3UnlockAllEnabledFromEnv(getenv("DKC3_UNLOCK_ALL_LEVELS")) ? 1 : 0;
+  return s_unlock_all_levels || s_unlock_all_env != 0;
 }
 
 uint16_t Dkc3RevealHiddenSpriteFlags(uint16_t flags, uint16_t slot) {
@@ -930,6 +944,12 @@ static void Dkc3RunOneFrame(void) {
         g_snes->joypad1Index = 16u;
     }
   }
+  Dkc3UnlockAllFrameOverlay unlock_all_overlay;
+  memset(&unlock_all_overlay, 0, sizeof unlock_all_overlay);
+  if (!first_frame && g_ram && Dkc3UnlockAllLevelsEnabled()) {
+    Dkc3UnlockAllBeginFrame(&unlock_all_overlay, g_ram, 0x20000u, true,
+                            Dkc3PacificaEnabled());
+  }
   if (!first_frame && g_snes->nmiEnabled) {
     /* DKC3's boot/intro NMI is a non-returning frame dispatcher. The handler
      * jumps through the continuation pointer at direct-page $20; that frame
@@ -944,6 +964,9 @@ static void Dkc3RunOneFrame(void) {
   } else {
     s_last_lle_result =
         interp_bridge_run_until_quiescent(&g_cpu, s_resume_pc);
+  }
+  if (unlock_all_overlay.active) {
+    Dkc3UnlockAllEndFrame(&unlock_all_overlay, g_ram, 0x20000u);
   }
 
   interp_bridge_set_master_deadline(0);
@@ -1172,6 +1195,130 @@ static void Dkc3ApplyTrunkWindows(bool active) {
         s_trunk_windows.edges[window * 2 + 1],
         s_trunk_windows.regs[window * 2],
         s_trunk_windows.regs[window * 2 + 1]);
+  }
+}
+
+static size_t Dkc3HiRomFileOffset(uint32_t pc24) {
+  const uint8_t bank = (uint8_t)((pc24 >> 16) & 0xFFu);
+  const uint16_t addr = (uint16_t)(pc24 & 0xFFFFu);
+  if (bank >= 0xC0u)
+    return ((size_t)(bank - 0xC0u) << 16) | addr;
+  return ((size_t)(bank & 0x3Fu) << 16) | addr;
+}
+
+/* Unclamps BG3 pipe-water hardware windows ($B3:9637) for vanilla Poisonous
+ * Pipeline ($003F) and Project: Pacifica Dingy Drain-Pipe ($003F/$0094).
+ * Reads Pacifica's per-row span table directly from the patched ROM image via
+ * the JSL at $B3:9656 and only activates when the computed clamped registers
+ * match the live PPU window registers byte-for-byte. */
+static void Dkc3ApplyPipeWaterWindows(bool active, int extra, int bias) {
+  if (!active || extra <= 0 || !Dkc3VideoCullWidenEnabled() || !g_ppu ||
+      !g_ram || !Dkc3InLevel())
+    return;
+  if (((g_ppu->screenWindowed[0] | g_ppu->screenWindowed[1]) & 0x04u) == 0u)
+    return;
+
+  const uint16_t level = Dkc3ReadWram16(kDkc3WramLevelNumber) & 0x00FFu;
+  const uint16_t world = Dkc3ReadWram16(0x05E5u) & 0x00FFu;
+  const uint16_t water_y = Dkc3ReadWram16(0x050Fu);
+  const uint16_t camera_y = Dkc3ReadWram16(kDkc3WramCameraY);
+  if (!Dkc3VideoPipeWaterSurfaceVisible(camera_y, water_y))
+    return;
+  uint16_t spans[32];
+  size_t span_count = 0;
+
+  if (Dkc3PacificaEnabled() && world == 9u &&
+      (level == 0x003Fu || level == 0x0094u)) {
+    if (!g_rom || !g_snes || !g_snes->cart)
+      return;
+    const size_t rom_size = (size_t)g_snes->cart->romSize;
+    const size_t hook_off = Dkc3HiRomFileOffset(0xB39656u);
+    if (hook_off + 4u > rom_size || g_rom[hook_off] != 0x22u)
+      return;
+    const uint32_t target_pc = (uint32_t)g_rom[hook_off + 1u] |
+                               ((uint32_t)g_rom[hook_off + 2u] << 8) |
+                               ((uint32_t)g_rom[hook_off + 3u] << 16);
+    const size_t target_off = Dkc3HiRomFileOffset(target_pc);
+    if (target_off + 168u > rom_size)
+      return;
+    uint32_t table_pcs[2] = {0u, 0u};
+    int found = 0;
+    for (size_t i = 0; i + 4u <= 168u && found < 2; i++) {
+      if (g_rom[target_off + i] == 0xBFu) {
+        table_pcs[found++] = (uint32_t)g_rom[target_off + i + 1u] |
+                             ((uint32_t)g_rom[target_off + i + 2u] << 8) |
+                             ((uint32_t)g_rom[target_off + i + 3u] << 16);
+        i += 3u;
+      }
+    }
+    if (found < 2)
+      return;
+    if (water_y < 0x0100u)
+      return;
+    const uint16_t row = (uint16_t)((water_y - 0x0100u) >> 5);
+    const uint16_t max_rows = (level == 0x003Fu) ? 93u : 30u;
+    if (row >= max_rows)
+      return;
+    const uint32_t ptr_tbl_pc =
+        (level == 0x003Fu) ? table_pcs[0] : table_pcs[1];
+    const size_t ptr_off = Dkc3HiRomFileOffset(ptr_tbl_pc) + (size_t)row * 2u;
+    if (ptr_off + 2u > rom_size)
+      return;
+    const uint16_t row_ptr = (uint16_t)g_rom[ptr_off] |
+                             ((uint16_t)g_rom[ptr_off + 1u] << 8);
+    const uint32_t row_pc = (ptr_tbl_pc & 0xFF0000u) | row_ptr;
+    size_t span_off = Dkc3HiRomFileOffset(row_pc);
+    while (span_count < 16u && span_off + 2u <= rom_size) {
+      const uint16_t left = (uint16_t)g_rom[span_off] |
+                            ((uint16_t)g_rom[span_off + 1u] << 8);
+      if ((left & 0x8000u) != 0u)
+        break;
+      if (span_off + 4u > rom_size)
+        return;
+      const uint16_t right = (uint16_t)g_rom[span_off + 2u] |
+                             ((uint16_t)g_rom[span_off + 3u] << 8);
+      spans[span_count * 2u] = left;
+      spans[span_count * 2u + 1u] = right;
+      span_count++;
+      span_off += 4u;
+    }
+  } else if (level == 0x003Fu) {
+    /* Vanilla Poisonous Pipeline ($B3:9656) 7 hardcoded pipe shafts. */
+    static const uint16_t kVanillaPipeStarts[7] = {
+        0x0160u, 0x0360u, 0x0660u, 0x0760u, 0x0860u, 0x0960u, 0x0A60u};
+    for (size_t i = 0; i < 7u; i++) {
+      spans[i * 2u] = kVanillaPipeStarts[i];
+      spans[i * 2u + 1u] = (uint16_t)(kVanillaPipeStarts[i] + 0x005Fu);
+    }
+    span_count = 7u;
+  } else {
+    return;
+  }
+
+  if (span_count == 0u)
+    return;
+  const uint8_t regs[4] = {g_ppu->window1left, g_ppu->window1right,
+                           g_ppu->window2left, g_ppu->window2right};
+  int16_t edges[4];
+  const uint16_t wram_camera = Dkc3ReadWram16(kDkc3WramCameraX);
+  /* $B3:9637 runs during NMI, so its latched window registers follow the
+   * rendered terrain scroll phase rather than the post-frame WRAM camera
+   * when the camera is moving. Try the rendered phase first, then fall back
+   * to the WRAM camera if needed. */
+  const uint16_t rendered_camera =
+      (uint16_t)Dkc3VideoTerrainShadowX(s_terrain_phase_h, wram_camera);
+  unsigned mask = Dkc3VideoUnclampedPipeWaterWindows(
+      spans, span_count, rendered_camera, extra, bias, regs, edges);
+  if (mask == 0u && rendered_camera != wram_camera) {
+    mask = Dkc3VideoUnclampedPipeWaterWindows(
+        spans, span_count, wram_camera, extra, bias, regs, edges);
+  }
+  for (int window = 0; window < 2; window++) {
+    if ((mask & (1u << window)) != 0u) {
+      Dkc3PpuSetWsWindowUnclamped(window, true, edges[window * 2],
+                                  edges[window * 2 + 1], regs[window * 2],
+                                  regs[window * 2 + 1]);
+    }
   }
 }
 
@@ -3466,6 +3613,8 @@ void Dkc3DrawPpuFrame(void) {
   }
   Dkc3PatchInterpreterCull();
   Dkc3ApplyTrunkWindows(trunk_windows_active);
+  Dkc3ApplyPipeWaterWindows(trunk_windows_active, Dkc3VideoExtra(),
+                            presentation_bias);
   if (kaos_body_window)
     Dkc3PpuSetWsWindowUnclamped(0, true, kaos_body_left, kaos_body_right,
                                 kaos_body_reg_left, kaos_body_reg_right);

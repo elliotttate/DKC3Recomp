@@ -66,6 +66,7 @@ static int s_haptics_enabled = 1;
 static int s_kong_badges = 1;
 static int s_pause_crate_spawn = 0;
 static int s_show_hidden_objects = 0;
+static int s_unlock_all_levels = 0;
 
 int Dkc3LauncherUpscaler(void) { return s_upscaler; }
 void Dkc3LauncherSetUpscaler(int upscaler) {
@@ -102,6 +103,10 @@ void Dkc3LauncherSetPauseCrateSpawn(int enabled) {
 int Dkc3LauncherShowHiddenObjects(void) { return s_show_hidden_objects; }
 void Dkc3LauncherSetShowHiddenObjects(int enabled) {
   s_show_hidden_objects = enabled != 0;
+}
+int Dkc3LauncherUnlockAllLevels(void) { return s_unlock_all_levels; }
+void Dkc3LauncherSetUnlockAllLevels(int enabled) {
+  s_unlock_all_levels = enabled != 0;
 }
 
 int Dkc3LauncherWidescreenEdge(void) {
@@ -238,6 +243,8 @@ void Dkc3LauncherSettingsLoad(RecompLauncherCSettings *settings) {
       Dkc3LauncherSetPauseCrateSpawn(value);
     else if (strcmp(key, "ShowHiddenObjects") == 0)
       Dkc3LauncherSetShowHiddenObjects(value);
+    else if (strcmp(key, "UnlockAllLevels") == 0)
+      Dkc3LauncherSetUnlockAllLevels(value);
     else if (strcmp(key, "EnableAudio") == 0)
       settings->enable_audio = value != 0;
     else if (strcmp(key, "AudioFrequency") == 0)
@@ -310,6 +317,7 @@ bool Dkc3LauncherSettingsSave(const RecompLauncherCSettings *settings) {
                     "KongBadges=%d\n"
                     "PauseCrateSpawn=%d\n"
                     "ShowHiddenObjects=%d\n"
+                    "UnlockAllLevels=%d\n"
                     "EnableAudio=%d\n"
                     "AudioFrequency=%d\n"
                     "Volume=%d\nPlayer1Source=%d\nPlayer2Source=%d\n"
@@ -335,6 +343,7 @@ bool Dkc3LauncherSettingsSave(const RecompLauncherCSettings *settings) {
                     s_kong_badges,
                     s_pause_crate_spawn,
                     s_show_hidden_objects,
+                    s_unlock_all_levels,
                     settings->enable_audio != 0,
                     ClampInt(settings->audio_freq, 8000, 192000),
                     ClampInt(settings->volume, 0, 100),

@@ -182,6 +182,19 @@ during level gameplay and only to sprites that hold tiles or a palette, so
 hidden controllers such as the world map's are never drawn. K. Rool, whom the
 game hides after the final fight, also stays hidden.
 
+Also under **Assist Tools / Cheats**, **Unlock all levels** (off by default,
+remembered as `UnlockAllLevels` in `launcher.cfg` and gated behind **Enable
+Assist Tools / Cheats**) non-destructively opens all overworld area maps
+(vanilla Worlds 1–8 and Project: Pacifica World 9 when active), stages,
+bosses, Banana Bird Caves, Brothers Bear cabins, Swanky's, Wrinkly's,
+Krematoa's stages and Knautilus, Kaos Kore's cliff, and all four Funky's
+Rentals vehicles (including the Gyrocopter) without permanently modifying
+`save.srm` or inflating completion percentage (`DKC3_UNLOCK_ALL_LEVELS=1`
+enables it in headless runs). Synthetic unlock bits are applied only around
+eligible overworld and Funky's Rentals frames and stripped immediately
+afterward, so quick saves, rewind states, File Select, levels, Wrinkly's Save
+Cave, and toggling the option back off all see authentic save progression.
+
 ## Native macOS release
 
 The v0.0.6 release fixes the Windows menu bar staying on screen in

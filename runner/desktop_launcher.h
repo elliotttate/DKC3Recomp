@@ -45,6 +45,11 @@ void Dkc3LauncherSetPauseCrateSpawn(int enabled);
  * persisted as ShowHiddenObjects. */
 int Dkc3LauncherShowHiddenObjects(void);
 void Dkc3LauncherSetShowHiddenObjects(int enabled);
+/* Whether the non-destructive Assist Tools / Cheats option that opens all
+ * overworld area maps (and Funky's vehicles) without altering saved progress
+ * is enabled; off by default and persisted as UnlockAllLevels. */
+int Dkc3LauncherUnlockAllLevels(void);
+void Dkc3LauncherSetUnlockAllLevels(int enabled);
 
 void Dkc3LauncherSettingsDefault(RecompLauncherCSettings *settings);
 void Dkc3LauncherSettingsLoad(RecompLauncherCSettings *settings);

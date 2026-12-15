@@ -794,6 +794,7 @@ static void DrawSettingsPage(Dkc3DesktopOverlay *overlay) {
     Dkc3LauncherSetKongBadges(1);
     Dkc3LauncherSetPauseCrateSpawn(0);
     Dkc3LauncherSetShowHiddenObjects(0);
+    Dkc3LauncherSetUnlockAllLevels(0);
     Dkc3DesktopOverlayModelSetAssistTools(
         &overlay->model, overlay->settings.assist_tools != 0);
   }
@@ -851,6 +852,16 @@ static void DrawAssistPage(Dkc3DesktopOverlay *overlay) {
                         ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
   ImGui::TextWrapped(
       "Draws objects the game keeps invisible, such as hidden bear coins.");
+  ImGui::PopStyleColor();
+  bool unlock_all_levels = Dkc3LauncherUnlockAllLevels() != 0;
+  if (ImGui::Checkbox("Unlock all levels", &unlock_all_levels))
+    Dkc3LauncherSetUnlockAllLevels(unlock_all_levels ? 1 : 0);
+  ImGui::PushStyleColor(ImGuiCol_Text,
+                        ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+  ImGui::TextWrapped(
+      "Opens all overworld area maps, stages, bosses, caves, and Funky's "
+      "vehicles without changing your saved progress or completion %% when "
+      "turned off.");
   ImGui::PopStyleColor();
   static const char *actions[] = {
       "Rewind", "Fast-forward", "Save state", "Load state"};

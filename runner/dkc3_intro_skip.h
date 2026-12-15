@@ -40,7 +40,9 @@ enum {
   kDkc3IntroFlagsSkippableToTitle = 0x0005u,
   kDkc3IntroCopyrightFadeFrames = 0x005Au,
 
-  /* Packed SNES controller bit for Start in Snes::input1_currentState. */
+  /* Packed LSB-first serial controller bit for Start in
+   * Snes::input1_currentState (inputs & 0x0FFF; joypad_auto_read_word reverses
+   * bit 3 into SNES $4218/$4219 bit 12 = 0x1000). */
   kDkc3SnesInputStartBit = (1u << 3),
 };
 

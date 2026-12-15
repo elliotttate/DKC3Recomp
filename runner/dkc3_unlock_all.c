@@ -40,6 +40,9 @@ static uint8_t ApplyBits(uint8_t *byte_ptr, uint8_t mask) {
 }
 
 static void StripProgressByte(uint8_t *byte_ptr, uint8_t added) {
+  /* `added` only contains bits that were 0 before Dkc3UnlockAllBeginFrame, so
+   * any stage that was already genuinely unlocked (bit 0 = 1) has added == 0
+   * and is never modified here. */
   if (added == 0u)
     return;
   uint8_t clear_mask = added;

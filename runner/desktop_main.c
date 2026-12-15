@@ -932,7 +932,6 @@ static int RunDesktop(const char *rom_path,
                        RtlSaveRoot());
         (void)Dkc3KongTrackingEnable(kong_path);
       }
-      ApplyKongBadgeSetting();
     } else {
       fprintf(stderr,
               "warning: unable to create the saves directory; SRAM "
@@ -940,6 +939,7 @@ static int RunDesktop(const char *rom_path,
       sram_enabled = false;
     }
   }
+  ApplyKongBadgeSetting();
   Dkc3SetPauseCrateSpawnEnabled(settings->assist_tools != 0 &&
                                 Dkc3LauncherPauseCrateSpawn() != 0);
   Dkc3SetShowHiddenObjectsEnabled(settings->assist_tools != 0 &&
@@ -1183,9 +1183,9 @@ static int RunDesktop(const char *rom_path,
       int slot = Dkc3DesktopOverlaySelectedSlot(s_overlay);
       char path[128];
       RtlSaveSlotPath(slot, path, sizeof path);
-      bool loaded = RtlLoadSnapshot(path);
+      bool loaded = Dkc3LoadSnapshot(path);
       if (!loaded && slot == 0 && !Dkc3PacificaEnabled())
-        loaded = RtlLoadSnapshot(DKC3_STATE_SLOT0_LEGACY_FILE);
+        loaded = Dkc3LoadSnapshot(DKC3_STATE_SLOT0_LEGACY_FILE);
       if (loaded) {
         char status[80];
         (void)snprintf(status, sizeof status, "Slot %d loaded.", slot + 1);
@@ -1414,7 +1414,8 @@ static int RunDesktop(const char *rom_path,
   }
   if (sram_enabled && completed_without_failure) {
     RtlWriteSram();
-    fprintf(stdout, "SRAM: wrote saves/save.srm (%d bytes)\n", g_sram_size);
+    fprintf(stdout, "SRAM: wrote %s/save.srm (%d bytes)\n",
+            RtlSaveRoot(), g_sram_size);
   }
   if (s_overlay)
     Dkc3DesktopOverlayGetSettings(s_overlay, settings);
@@ -1552,14 +1553,12 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous_instance,
         &launcher_settings, rom_path, selected_rom, sizeof selected_rom,
         renderer_labels, sizeof renderer_labels / sizeof renderer_labels[0]);
     if (action == 1) return 0;
-    if (action == 0) {
-      if (launcher_settings.rom_patch_enabled &&
-          launcher_settings.rom_patch_source_path[0]) {
-        (void)snprintf(rom_path, sizeof rom_path, "%s",
-                       launcher_settings.rom_patch_source_path);
-      } else if (selected_rom[0]) {
-        (void)snprintf(rom_path, sizeof rom_path, "%s", selected_rom);
-      }
+    if (action == 0 && launcher_settings.rom_patch_enabled &&
+        launcher_settings.rom_patch_source_path[0]) {
+      (void)snprintf(rom_path, sizeof rom_path, "%s",
+                     launcher_settings.rom_patch_source_path);
+    } else if (action == 0 && selected_rom[0]) {
+      (void)snprintf(rom_path, sizeof rom_path, "%s", selected_rom);
     } else if (!rom_path[0] &&
                !SelectRom(rom_path, (DWORD)sizeof rom_path)) {
       return 0;

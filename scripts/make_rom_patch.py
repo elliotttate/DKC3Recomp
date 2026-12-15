@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Create a checksum-verified BPS1 or IPS patch between two 4 MiB SNES ROMs.
+"""Create a checksum-verified BPS1 patch or an IPS patch between two 4 MiB SNES ROMs.
 
 Use this after building a local Project: Pacifica ROM against your own clean
 DKC3 USA v1.0 ROM so you can import the resulting .bps/.ips patch in the
-DKC3Recomp launcher (Gameplay / ROM Patch, disabled by default).
+DKC3Recomp launcher (Mods -> ROM PATCH, disabled by default).
 """
 
 from __future__ import annotations
@@ -97,7 +97,7 @@ def encode_ips(source: bytes, target: bytes) -> bytes:
     return bytes(out)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", required=True, type=Path,
                         help="Path to clean DKC3 USA v1.0 ROM")
@@ -107,7 +107,7 @@ def main() -> int:
                         help="Destination .bps or .ips patch file")
     parser.add_argument("--format", choices=("auto", "bps", "ips"),
                         default="auto")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     base = strip_smc_header(args.base.read_bytes())
     patched = strip_smc_header(args.patched.read_bytes())

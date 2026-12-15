@@ -176,6 +176,29 @@ int main(void) {
   CHECK(Read16(wram, req.slot + kDkc3PauseCrateSpriteYOffset) == 0x00C0u);
   CHECK(Read16(wram, kDkc3PauseCrateDpScratchSlotAddr) == req.slot);
 
+  /* Invalid Dkc3PreparePauseCrateSlot inputs fail closed and leave WRAM unchanged. */
+  {
+    uint8_t snap[sizeof wram];
+    memcpy(snap, wram, sizeof wram);
+    CHECK(!Dkc3PreparePauseCrateSlot(wram, sizeof wram, NULL));
+    CHECK(memcmp(wram, snap, sizeof wram) == 0);
+
+    Dkc3PauseCrateRequest bad_kind = req;
+    bad_kind.kind = kDkc3PauseCrateCount;
+    CHECK(!Dkc3PreparePauseCrateSlot(wram, sizeof wram, &bad_kind));
+    CHECK(memcmp(wram, snap, sizeof wram) == 0);
+
+    Dkc3PauseCrateRequest bad_align = req;
+    bad_align.slot = (uint16_t)(kDkc3PauseCrateFirstFreeSlot + 2u);
+    CHECK(!Dkc3PreparePauseCrateSlot(wram, sizeof wram, &bad_align));
+    CHECK(memcmp(wram, snap, sizeof wram) == 0);
+
+    Dkc3PauseCrateRequest bad_range = req;
+    bad_range.slot = kDkc3PauseCrateSpriteTableEnd;
+    CHECK(!Dkc3PreparePauseCrateSlot(wram, sizeof wram, &bad_range));
+    CHECK(memcmp(wram, snap, sizeof wram) == 0);
+  }
+
   /* Occupy first free slot and spawn Parry ($FF:65B1) in next slot. */
   Write16(wram, kDkc3PauseCrateFirstFreeSlot + kDkc3PauseCrateSpriteTypeOffset,
           0x0250u);

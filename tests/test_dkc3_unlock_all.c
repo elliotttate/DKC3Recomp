@@ -143,6 +143,15 @@ int main(void) {
   Check(wram[kDkc3UnlockAllWalkProgressAddr] == 0x01u,
         "$1C65 walk bit not restored cleanly");
 
+  /* A genuinely unlocked-but-uncleared stage ($01) is never stripped. */
+  memset(wram, 0, sizeof wram);
+  SetVector(wram, kDkc3UnlockAllMainLoopOverworld);
+  wram[0x0675u] = 0x01u;
+  Dkc3UnlockAllBeginFrame(&overlay, wram, sizeof wram, true, false);
+  Dkc3UnlockAllEndFrame(&overlay, wram, sizeof wram);
+  Check(wram[0x0675u] == 0x01u,
+        "genuinely unlocked-but-uncleared stage lost bit 0 on strip");
+
   /* If $B4:B892 overwrote $1C65 with a genuinely cleared node ($03), keep it. */
   memset(wram, 0, sizeof wram);
   SetVector(wram, kDkc3UnlockAllMainLoopOverworld);
@@ -183,6 +192,8 @@ int main(void) {
   Dkc3UnlockAllBeginFrame(&overlay, wram, sizeof wram, true, true);
   Check(wram[0x0694u] == 0x01u,
         "Pacifica Main Map init should use $05FD $0800 instead of $0694 $02");
+  Check((Get16(wram, kDkc3UnlockAllEventFlagsAddr) & 0x0800u) != 0u,
+        "Pacifica Main Map init did not set $05FD $0800");
   Check(wram[0x06B0u] == 0x01u, "Pacifica World 9 Main Map flag not unlocked");
   Check(wram[0x06B1u] == 0x11u && wram[0x06B7u] == 0x01u,
         "Pacifica stages/Barbos not unlocked");

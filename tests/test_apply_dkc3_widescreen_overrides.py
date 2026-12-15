@@ -480,5 +480,18 @@ class WidescreenOverrideTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "0xfe0000"):
                 MODULE.apply_overrides(generated)
 
+    def test_pacifica_tier_down_pcs_match_runtime_bounce_exclusions(self):
+        import re
+        pacifica_c = (Path(__file__).resolve().parents[1] /
+                      "runner" / "dkc3_pacifica.c").read_text(encoding="utf-8")
+        match = re.search(
+            r"kPacificaBounceExclusions\[\]\s*=\s*\{([^}]*)\}", pacifica_c)
+        self.assertIsNotNone(match)
+        c_pcs = {int(tok, 16)
+                 for tok in re.findall(r"0x([0-9A-Fa-f]+)u?", match.group(1))}
+        py_pcs = {int(pc, 16)
+                  for pc in MODULE.PACIFICA_TIER_DOWN_FUNCS.values()}
+        self.assertEqual(py_pcs, c_pcs)
+
 if __name__ == "__main__":
     unittest.main()

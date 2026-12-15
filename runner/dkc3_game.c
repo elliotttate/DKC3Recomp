@@ -1001,16 +1001,20 @@ static void Dkc3SaveExtra(SaveLoadInfo *sli) {
   sli->func(sli, &snapshot, sizeof snapshot);
 }
 
+static bool s_snapshot_mode_mismatch;
+
 static void Dkc3LoadExtra(SaveLoadInfo *sli, uint32_t version) {
   (void)version;
   Dkc3HostSnapshot snapshot;
   sli->func(sli, &snapshot, sizeof snapshot);
   const uint8_t current_pacifica = Dkc3PacificaEnabled() ? 1u : 0u;
   if (snapshot.pacifica_enabled != current_pacifica) {
+    s_snapshot_mode_mismatch = true;
     fprintf(stderr,
-            "warning: save state mode (%s) differs from active session (%s)\n",
+            "error: rejecting save state from %s in active %s session\n",
             snapshot.pacifica_enabled ? "Project: Pacifica" : "vanilla DKC3",
             current_pacifica ? "Project: Pacifica" : "vanilla DKC3");
+    return;
   }
   g_cpu = snapshot.cpu;
   g_cpu.ram = g_ram;
@@ -1025,6 +1029,27 @@ static void Dkc3LoadExtra(SaveLoadInfo *sli, uint32_t version) {
   s_cpu_initialized = snapshot.cpu_initialized != 0;
   g_snesrecomp_last_hdmaen = snapshot.last_hdmaen;
   g_memsel = snapshot.memsel;
+}
+
+bool Dkc3LoadSnapshot(const char *path) {
+  if (!path || !*path)
+    return false;
+  enum { kDkc3SnapshotBackupBytes = 1024u * 1024u };
+  uint8_t *backup = (uint8_t *)malloc(kDkc3SnapshotBackupBytes);
+  size_t backup_size = 0;
+  if (backup)
+    backup_size = RtlSaveSnapshotToMemory(backup, kDkc3SnapshotBackupBytes);
+  s_snapshot_mode_mismatch = false;
+  bool ok = RtlLoadSnapshot(path);
+  if (s_snapshot_mode_mismatch) {
+    s_snapshot_mode_mismatch = false;
+    if (backup && backup_size > 0)
+      (void)RtlLoadSnapshotFromMemory(backup, backup_size);
+    free(backup);
+    return false;
+  }
+  free(backup);
+  return ok;
 }
 
 static void Dkc3ResetSpritePaletteOverflow(void);
@@ -1243,12 +1268,16 @@ static void Dkc3ApplyPipeWaterWindows(bool active, int extra, int bias) {
       return;
     uint32_t table_pcs[2] = {0u, 0u};
     int found = 0;
-    for (size_t i = 0; i + 4u <= 168u && found < 2; i++) {
-      if (g_rom[target_off + i] == 0xBFu) {
-        table_pcs[found++] = (uint32_t)g_rom[target_off + i + 1u] |
-                             ((uint32_t)g_rom[target_off + i + 2u] << 8) |
-                             ((uint32_t)g_rom[target_off + i + 3u] << 16);
-        i += 3u;
+    /* Match the 7-byte ASL A; TAX; LDA.l table,X; TAY instruction sequence
+     * (0A AA BF lo hi bank A8) so operand bytes cannot trigger a false match. */
+    for (size_t i = 0; i + 7u <= 168u && found < 2; i++) {
+      const size_t p = target_off + i;
+      if (g_rom[p] == 0x0Au && g_rom[p + 1u] == 0xAAu &&
+          g_rom[p + 2u] == 0xBFu && g_rom[p + 6u] == 0xA8u) {
+        table_pcs[found++] = (uint32_t)g_rom[p + 3u] |
+                             ((uint32_t)g_rom[p + 4u] << 8) |
+                             ((uint32_t)g_rom[p + 5u] << 16);
+        i += 6u;
       }
     }
     if (found < 2)
@@ -1283,12 +1312,23 @@ static void Dkc3ApplyPipeWaterWindows(bool active, int extra, int bias) {
       span_off += 4u;
     }
   } else if (level == 0x003Fu) {
-    /* Vanilla Poisonous Pipeline ($B3:9656) 7 hardcoded pipe shafts. */
-    static const uint16_t kVanillaPipeStarts[7] = {
-        0x0160u, 0x0360u, 0x0660u, 0x0760u, 0x0860u, 0x0960u, 0x0A60u};
+    /* Vanilla Poisonous Pipeline ($B3:9656): read the 7 LDA #imm16; JSR $9741
+     * (A9 lo hi; 20 41 97) shaft starts directly from the loaded ROM. */
+    if (!g_rom || !g_snes || !g_snes->cart)
+      return;
+    const size_t rom_size = (size_t)g_snes->cart->romSize;
+    const size_t seq_off = Dkc3HiRomFileOffset(0xB39656u);
+    if (seq_off + 7u * 6u > rom_size)
+      return;
     for (size_t i = 0; i < 7u; i++) {
-      spans[i * 2u] = kVanillaPipeStarts[i];
-      spans[i * 2u + 1u] = (uint16_t)(kVanillaPipeStarts[i] + 0x005Fu);
+      const size_t p = seq_off + i * 6u;
+      if (g_rom[p] != 0xA9u || g_rom[p + 3u] != 0x20u ||
+          g_rom[p + 4u] != 0x41u || g_rom[p + 5u] != 0x97u)
+        return;
+      const uint16_t start = (uint16_t)g_rom[p + 1u] |
+                             ((uint16_t)g_rom[p + 2u] << 8);
+      spans[i * 2u] = start;
+      spans[i * 2u + 1u] = (uint16_t)(start + 0x005Fu);
     }
     span_count = 7u;
   } else {

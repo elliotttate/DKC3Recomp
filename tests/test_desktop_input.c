@@ -125,11 +125,22 @@ int main(void) {
     (void)fputs("left-stick D-pad alternative failed\n", stderr);
     return EXIT_FAILURE;
   }
-  /* Explicitly binding a stick axis to a face button suppresses D-pad mirror. */
+  /* Binding a stick direction to a non-directional button suppresses only that
+   * direction's D-pad mirror (Up remains active alongside A). */
   pad_bindings[4] = RECOMP_LAUNCHER_PAD_AXIS(0, 1); /* Left Stick +X -> A */
   if (Dkc3MapGamepadBindings(&stick_up_right, 7849, 30, pad_bindings) !=
       UINT32_C(0x110)) {
     (void)fputs("rebound left-stick axis leaked to D-pad\n", stderr);
+    return EXIT_FAILURE;
+  }
+  /* Binding a stick direction to another D-pad slot suppresses its default
+   * direction mirror too (Left Stick +X -> Left gives Up+Left, not Right). */
+  pad_bindings[4] = 0;
+  pad_bindings[2] = RECOMP_LAUNCHER_PAD_AXIS(0, 1); /* Left Stick +X -> Left */
+  if (Dkc3MapGamepadBindings(&stick_up_right, 7849, 30, pad_bindings) !=
+      UINT32_C(0x050)) {
+    (void)fputs("D-pad-rebound left-stick axis leaked to default direction\n",
+                stderr);
     return EXIT_FAILURE;
   }
 

@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 import struct
+import tempfile
 import unittest
 import zlib
 
@@ -89,6 +90,52 @@ class MakeRomPatchTests(unittest.TestCase):
         self.assertEqual(len(MODULE.strip_smc_header(headered)),
                          MODULE.EXPECTED_SIZE)
         self.assertEqual(MODULE.strip_smc_header(headered), raw)
+
+    def test_ips_splits_runs_longer_than_65535_bytes(self):
+        base = bytearray(b"\x00" * 0x20000)
+        target = bytearray(base)
+        run_len = 0x10020
+        target[0x0100:0x0100 + run_len] = bytes(
+            (i * 7 + 3) & 0xFF for i in range(run_len))
+        ips = MODULE.encode_ips(bytes(base), bytes(target))
+        self.assertEqual(decode_ips(bytes(base), ips), bytes(target))
+
+    def test_unequal_sizes_raise_value_error(self):
+        with self.assertRaises(ValueError):
+            MODULE.encode_bps(b"\x00" * 16, b"\x00" * 32)
+        with self.assertRaises(ValueError):
+            MODULE.encode_ips(b"\x00" * 16, b"\x00" * 32)
+
+    def test_main_cli_writes_bps_and_ips(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = bytearray(b"\x22" * MODULE.EXPECTED_SIZE)
+            target = bytearray(base)
+            target[0x1000:0x1008] = b"\x01\x02\x03\x04\x05\x06\x07\x08"
+            base_path = root / "base.sfc"
+            target_path = root / "target.sfc"
+            bps_path = root / "out.bps"
+            ips_path = root / "out.ips"
+            base_path.write_bytes(bytes(base))
+            target_path.write_bytes(bytes(target))
+
+            rc = MODULE.main([
+                "--base", str(base_path),
+                "--patched", str(target_path),
+                "--output", str(bps_path),
+            ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(decode_bps(bytes(base), bps_path.read_bytes()),
+                             bytes(target))
+
+            rc = MODULE.main([
+                "--base", str(base_path),
+                "--patched", str(target_path),
+                "--output", str(ips_path),
+            ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(decode_ips(bytes(base), ips_path.read_bytes()),
+                             bytes(target))
 
 
 if __name__ == "__main__":

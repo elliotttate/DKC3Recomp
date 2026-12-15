@@ -141,8 +141,8 @@ uint32_t Dkc3MapGamepadBindings(
       input |= UINT32_C(1) << kLogicalPackedBits[logical];
   }
   /* Always allow the left analog stick as a D-pad alternative (honoring the
-   * player's deadzone), unless that stick direction was explicitly bound to a
-   * non-directional button. */
+   * player's deadzone), unless that stick direction was explicitly bound to
+   * any logical button (including another D-pad direction). */
   static const int kLeftStickDirections[4] = {
       RECOMP_LAUNCHER_PAD_AXIS(kStandardAxisLeftY, 0), /* Up */
       RECOMP_LAUNCHER_PAD_AXIS(kStandardAxisLeftY, 1), /* Down */
@@ -151,7 +151,7 @@ uint32_t Dkc3MapGamepadBindings(
   };
   for (int dir = 0; dir < 4; dir++) {
     bool rebound_elsewhere = false;
-    for (int logical = 4; logical < 12; logical++) {
+    for (int logical = 0; logical < 12; logical++) {
       if (bindings[logical] == kLeftStickDirections[dir]) {
         rebound_elsewhere = true;
         break;

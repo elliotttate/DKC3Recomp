@@ -109,7 +109,7 @@ bool Dkc3UnlockAllSceneEligible(uint32_t main_loop_vector, uint16_t scene_id);
 
 /* Applies the non-destructive synthetic unlock overlay to `wram` for one
  * eligible frame when `enabled` is true. Records only bits that transitioned
- * 0 -> 1 so Dkc3UnlockAllStripFrame restores real WRAM cleanly. */
+ * 0 -> 1 so Dkc3UnlockAllEndFrame restores real WRAM cleanly. */
 void Dkc3UnlockAllBeginFrame(Dkc3UnlockAllFrameOverlay *overlay, uint8_t *wram,
                              size_t wram_size, bool enabled,
                              bool pacifica_enabled);

@@ -1971,8 +1971,7 @@ bool Dkc3VideoSelectTerrainPhase(const Dkc3HdmaBands *bands,
       *phase_v = dominant_v;
       return true;
     }
-    if (best_lines == 0)
-      return false;
+    return false;
   }
   *phase_h = best_h;
   *phase_v = best_v;

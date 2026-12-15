@@ -230,6 +230,51 @@ int main(void) {
   }
   bps_buf[bps_len - 1u] ^= 0x01u;
 
+  /* 7b. Truncated IPS missing EOF terminator must fail closed. */
+  {
+    const uint8_t no_eof_ips[] = {'P', 'A', 'T', 'C', 'H',
+                                  0x3B, 0xA6, 0x4C, 0x00, 0x01, 0x22};
+    if (Check(!Dkc3PacificaApplyPatchBytes(vanilla, kRomSize, no_eof_ips,
+                                           sizeof no_eof_ips, &patched,
+                                           &patched_size, error, sizeof error),
+              "IPS missing EOF terminator must fail")) {
+      free(patched);
+      free(vanilla);
+      return 1;
+    }
+  }
+
+  /* 7c. BPS SourceCopy with huge relative offset must fail without overflow. */
+  {
+    uint8_t bad_bps[128];
+    size_t len = 0;
+    memcpy(bad_bps + len, "BPS1", 4);
+    len += 4;
+    len += EncodeBpsNumber(bad_bps + len, kRomSize);
+    len += EncodeBpsNumber(bad_bps + len, kRomSize);
+    len += EncodeBpsNumber(bad_bps + len, 0);
+    /* Action 2 (SourceCopy), length 1 -> cmd = (0 << 2) | 2 = 2 */
+    len += EncodeBpsNumber(bad_bps + len, 2u);
+    /* Huge positive offset (raw = UINT64_MAX - 1 -> mag = INT64_MAX) */
+    len += EncodeBpsNumber(bad_bps + len, UINT64_MAX - 1u);
+    const uint32_t src_crc = TestCrc32(vanilla, kRomSize);
+    WriteLe32(bad_bps + len, src_crc);
+    len += 4;
+    WriteLe32(bad_bps + len, src_crc);
+    len += 4;
+    const uint32_t patch_crc = TestCrc32(bad_bps, len);
+    WriteLe32(bad_bps + len, patch_crc);
+    len += 4;
+    if (Check(!Dkc3PacificaApplyPatchBytes(vanilla, kRomSize, bad_bps, len,
+                                           &patched, &patched_size, error,
+                                           sizeof error),
+              "BPS SourceCopy overflow offset must fail")) {
+      free(patched);
+      free(vanilla);
+      return 1;
+    }
+  }
+
   /* 8. End-to-end file apply via Dkc3PacificaApplyPatchFile. */
   const char *tmp_bps = "test_pacifica_tmp.bps";
   FILE *f = fopen(tmp_bps, "wb");

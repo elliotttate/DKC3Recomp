@@ -51,7 +51,9 @@ bool Dkc3PacificaApplyPatchBytes(const uint8_t *vanilla_rom,
 
 /* Verify that every byte modified between a verified 4 MiB vanilla ROM and a
  * patched 4 MiB ROM lies outside unguarded statically-recompiled code. Fails
- * closed with the first unguarded SNES address on mismatch. */
+ * closed with the first unguarded SNES address on mismatch when
+ * `allow_unverified` is false; passing `allow_unverified = true` skips
+ * code-range verification and is for development only. */
 bool Dkc3PacificaVerifyDiff(const uint8_t *vanilla_rom,
                             const uint8_t *patched_rom,
                             size_t rom_size,
@@ -60,7 +62,8 @@ bool Dkc3PacificaVerifyDiff(const uint8_t *vanilla_rom,
                             size_t error_size);
 
 /* Read an IPS/IPS32/BPS1 patch file from disk, apply it to the verified
- * mutable 4 MiB ROM buffer in place, and verify all code-bank diffs. */
+ * mutable 4 MiB ROM buffer in place, and verify all code-bank diffs unless
+ * `allow_unverified` is true (development-only bypass). */
 bool Dkc3PacificaApplyPatchFile(uint8_t *rom,
                                 size_t rom_size,
                                 const char *patch_path,

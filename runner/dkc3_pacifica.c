@@ -73,10 +73,12 @@ static bool ApplyIps(const uint8_t *src, size_t src_size,
   memcpy(buf, src, src_size);
   size_t pos = 5u;
   size_t cur_size = src_size;
+  bool saw_eof = false;
 
   while (pos < patch_size) {
     if (pos + offset_width <= patch_size &&
         memcmp(patch + pos, eof_marker, offset_width) == 0) {
+      saw_eof = true;
       pos += offset_width;
       if (pos == patch_size)
         break;
@@ -140,6 +142,12 @@ static bool ApplyIps(const uint8_t *src, size_t src_size,
       if (offset + length > cur_size)
         cur_size = offset + length;
     }
+  }
+
+  if (!saw_eof) {
+    free(buf);
+    SetError(error, error_size, "IPS patch is missing EOF terminator");
+    return false;
   }
 
   *out_rom = buf;
@@ -278,11 +286,23 @@ static bool ApplyBps(const uint8_t *src, size_t src_size,
         SetError(error, error_size, "BPS SourceCopy offset is truncated");
         return false;
       }
-      const int64_t delta =
-          (raw & 1u) ? -(int64_t)(raw >> 1) : (int64_t)(raw >> 1);
-      src_rel += delta;
-      if (src_rel < 0 || (uint64_t)src_rel > (uint64_t)src_size ||
-          length_u64 > (uint64_t)src_size - (uint64_t)src_rel) {
+      const uint64_t mag = raw >> 1;
+      if (raw & 1u) {
+        if (mag > (uint64_t)src_rel) {
+          free(dst);
+          SetError(error, error_size, "BPS SourceCopy reads out of bounds");
+          return false;
+        }
+        src_rel -= (int64_t)mag;
+      } else {
+        if (mag > (uint64_t)src_size - (uint64_t)src_rel) {
+          free(dst);
+          SetError(error, error_size, "BPS SourceCopy reads out of bounds");
+          return false;
+        }
+        src_rel += (int64_t)mag;
+      }
+      if (length_u64 > (uint64_t)src_size - (uint64_t)src_rel) {
         free(dst);
         SetError(error, error_size, "BPS SourceCopy reads out of bounds");
         return false;
@@ -298,13 +318,27 @@ static bool ApplyBps(const uint8_t *src, size_t src_size,
         SetError(error, error_size, "BPS TargetCopy offset is truncated");
         return false;
       }
-      const int64_t delta =
-          (raw & 1u) ? -(int64_t)(raw >> 1) : (int64_t)(raw >> 1);
-      dst_rel += delta;
-      if (dst_rel < 0 || (uint64_t)dst_rel >= (uint64_t)out_off) {
-        free(dst);
-        SetError(error, error_size, "BPS TargetCopy reads out of bounds");
-        return false;
+      const uint64_t mag = raw >> 1;
+      if (raw & 1u) {
+        if (mag > (uint64_t)dst_rel) {
+          free(dst);
+          SetError(error, error_size, "BPS TargetCopy reads out of bounds");
+          return false;
+        }
+        dst_rel -= (int64_t)mag;
+        if ((uint64_t)dst_rel >= (uint64_t)out_off) {
+          free(dst);
+          SetError(error, error_size, "BPS TargetCopy reads out of bounds");
+          return false;
+        }
+      } else {
+        if ((uint64_t)dst_rel >= (uint64_t)out_off ||
+            mag >= (uint64_t)out_off - (uint64_t)dst_rel) {
+          free(dst);
+          SetError(error, error_size, "BPS TargetCopy reads out of bounds");
+          return false;
+        }
+        dst_rel += (int64_t)mag;
       }
       for (size_t i = 0; i < length; i++) {
         dst[out_off++] = dst[(size_t)dst_rel++];

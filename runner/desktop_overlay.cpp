@@ -859,8 +859,9 @@ static void DrawAssistPage(Dkc3DesktopOverlay *overlay) {
   ImGui::PushStyleColor(ImGuiCol_Text,
                         ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
   ImGui::TextWrapped(
-      "Opens all overworld area maps, stages, bosses, caves, and Funky's "
-      "vehicles without changing your saved progress or completion %% when "
+      "Temporarily opens all overworld area maps, stages, bosses, caves, and "
+      "Funky's vehicles. Progress you earn while playing is saved normally; "
+      "the unlock itself is not saved and does not affect completion %% when "
       "turned off.");
   ImGui::PopStyleColor();
   static const char *actions[] = {

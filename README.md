@@ -193,7 +193,10 @@ Rentals vehicles (including the Gyrocopter) without permanently modifying
 enables it in headless runs). Synthetic unlock bits are applied only around
 eligible overworld and Funky's Rentals frames and stripped immediately
 afterward, so quick saves, rewind states, File Select, levels, Wrinkly's Save
-Cave, and toggling the option back off all see authentic save progression.
+Cave, and toggling the option back off all see authentic save progression. The
+all-world and Funky's Gyrocopter paths have been checked headlessly and in a
+180-frame SDL smoke run only; a live-GUI walkthrough of all nine worlds and
+Funky's Gyrocopter menu has not yet been verified.
 
 ## Native macOS release
 
@@ -379,7 +382,7 @@ repository.
      --output /private/path/Project_Pacifica_Alpha.bps
    ```
 
-3. Re-run `python scripts/generate_snesrecomp.py` so the generated C units pick
+3. Re-run `python scripts/generate_snesrecomp.py --rom /private/path/dkc3.sfc` so the generated C units pick
    up the runtime-gated Pacifica overlay hooks, then rebuild.
 4. Open the launcher (or pass `--launcher`), click **Mods** in the top-right
    header, browse to the `.bps` patch under **ROM PATCH**, enable it, and click

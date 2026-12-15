@@ -924,7 +924,7 @@ int main(void) {
          Dkc3VideoUnclampedPipeWaterWindows(dingy_row, 4u, 0x0560u, 43, 0,
                                             regs_left, edges) == 1u &&
          edges[0] == -24 && edges[1] == 247;
-    /* Second shaft lying solely inside the right margin populates empty W2. */
+    /* Second shaft overlapping the visible right margin populates empty W2. */
     const uint16_t two_shafts[] = {0x0160u, 0x01BFu, 0x0268u, 0x02C7u};
     const uint8_t regs_one[4] = {16u, 111u, 255u, 0u};
     ok = ok &&

@@ -1586,7 +1586,7 @@ static int RunGame(const char *rom_path,
      * experiments can be captured on real gameplay. */
     if (test_load_state_path && !test_load_state_done && host_frame >= 2) {
       test_load_state_done = true;
-      if (RtlLoadSnapshot(test_load_state_path)) {
+      if (Dkc3LoadSnapshot(test_load_state_path)) {
         ResetAudio(&host);
 #ifdef __APPLE__
         ResetReplacementMusic(&host);
@@ -1712,9 +1712,9 @@ static int RunGame(const char *rom_path,
       int slot = Dkc3DesktopOverlaySelectedSlot(host.overlay);
       char path[128];
       RtlSaveSlotPath(slot, path, sizeof path);
-      bool loaded = RtlLoadSnapshot(path);
+      bool loaded = Dkc3LoadSnapshot(path);
       if (!loaded && slot == 0 && !Dkc3PacificaEnabled())
-        loaded = RtlLoadSnapshot(DKC3_STATE_SLOT0_LEGACY_FILE);
+        loaded = Dkc3LoadSnapshot(DKC3_STATE_SLOT0_LEGACY_FILE);
       if (loaded) {
         char status[80];
         (void)snprintf(status, sizeof status, "Slot %d loaded.", slot + 1);

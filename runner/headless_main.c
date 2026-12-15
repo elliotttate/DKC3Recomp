@@ -323,7 +323,7 @@ int main(int argc, char **argv) {
   for (long frame = 0; frame < frame_limit; frame++) {
     if (savestate_pending && frame == 2) {
       savestate_pending = false;
-      if (!RtlLoadSnapshot(savestate_input)) {
+      if (!Dkc3LoadSnapshot(savestate_input)) {
         fprintf(stderr, "unable to restore the quick save: %s\n",
                 savestate_input);
         if (audio_pcm) fclose(audio_pcm);
@@ -447,7 +447,7 @@ int main(int argc, char **argv) {
               "prefill frame=%ld counter=%u camera=[%04x,%04x] ready=%d bias=%d "
               "present=%u matching=%u margin_present=%u margin_matching=%u "
               "phase=[%u,%u] top=%u/%u region=%u walls=[%04x,%04x] "
-              "margins=[%d,%d] stride=%u/%u\n",
+              "margins=[%d,%d] stride=%u match=%u%%\n",
               frame, (unsigned)Dkc3FrameCounter(),
               (unsigned)ReadWram16(0x196d), (unsigned)ReadWram16(0x1973),
               Dkc3VideoTerrainReady() ? 1 : 0, Dkc3VideoPresentationBias(),

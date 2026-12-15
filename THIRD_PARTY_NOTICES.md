@@ -12,19 +12,22 @@
   also retained in `snesrecomp/LICENSE`.
 - Local adaptations: the hunk files under `cmake/runtime-patches/` are
   applied by `scripts/apply_dkc3_runtime_patches.py` to build-directory
-  copies of nine runtime sources (`ppu.c`, `interp_bridge.c`, `cpu_state.c`,
-  `common_cpu_infra.c`, `dsp.c`, `dsp_shadow.c`, `audio_trace.c`, `apu.c`,
-  `tier2_capture.c`). Each copy retains the original source and license,
+  copies of ten runtime sources (`ppu.c`, `interp_bridge.c`, `cpu_state.c`,
+  `common_cpu_infra.c`, `common_rtl.c`, `dsp.c`, `dsp_shadow.c`,
+  `audio_trace.c`, `apu.c`, `tier2_capture.c`). Each copy retains the original source and license,
   every anchor must match exactly the stated number of times, and the
   pinned submodule is left untouched. They comprise the Mode 2 BG priority
-  change (the runtime's independent scalar PPU at the same revision supplies
-  the priority and pixel oracle), the active-span priority-buffer clear
+  change and the `PpuWindows_CalcWithExtra` window combine-logic
+  (`WBGLOG`/`WOBJLOG`) and presentation-X-bias fixes (the runtime's
+  independent scalar PPU at the same revision supplies the priority, window,
+  and pixel oracle), the active-span priority-buffer clear
   ported from upstream snesrecomp `4020e47`, the opt-in tier-2 capture
   ported from upstream `8d12911`, the write-log prefix latch ported from
   the DKC1Recomp snesrecomp fork (`b46b940`), and DKC3's own measured
   changes to the padded widescreen merge, the line composite, the 4bpp
   viewport test and vector tile stores, the plain-ROM bus path, the
-  interpreter's poll prefetch, entry options and jump-arrival bounce, the
+  interpreter's poll prefetch, entry options, jump-arrival bounce, and
+  balanced-dispatch non-local stack-unwind guards, the
   jump-table miss tier-down, the DSP diagnostic gating, the audio statistics
   clock and the stack-balance auditor. Diagnostic presence semantics of
   `SNESRECOMP_APU_PORT_DIAG` are preserved.
@@ -169,6 +172,23 @@ For commercial licensing inquiries, contact: https://1379.tech
   Bleak's fixed-map policy uses the arena's level ID, register signature,
   and payload addresses at `$FD:290D` and `$E9:45BC/$4782` as reference facts.
   No disassembly source or map/tile data is copied.
+
+## Project: Pacifica (reference only)
+
+- Project: `a-dev-04/project-pacifica`
+  (<https://github.com/a-dev-04/project-pacifica>), consulted at revision
+  `304930c` as an address and structure reference.
+- License: GNU General Public License v3.0 (GPL-3.0). No GPL-3.0 source
+  code, comments, patches, graphics, music, or level data are vendored or
+  copied into this repository; users supply their own `.bps`/`.ips` patch at
+  runtime.
+- Derived reference facts: the 43 hooked SNES function entry PCs and guarded
+  code-bank override ranges in `runner/dkc3_pacifica.c` and
+  `scripts/apply_dkc3_widescreen_overrides.py`, the World 9 progress/event
+  WRAM addresses (`$06B0..$06B9`, `$05FD` bit `$0800`) in
+  `runner/dkc3_unlock_all.h`, and the `$B3:9656` pipe-water hook signature
+  in `runner/dkc3_game.c` (all span tables are read from the user's patched
+  ROM at runtime).
 
 ## DKC2Recomp
 

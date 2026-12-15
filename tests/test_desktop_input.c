@@ -103,9 +103,44 @@ int main(void) {
   }
 
   int pad_bindings[RECOMP_LAUNCHER_MAX_BINDINGS] = {0};
-  pad_bindings[5] = RECOMP_LAUNCHER_PAD_BUTTON(1); /* physical B -> SNES B */
+  pad_bindings[0] = RECOMP_LAUNCHER_PAD_BUTTON(11); /* D-pad Up */
+  pad_bindings[1] = RECOMP_LAUNCHER_PAD_BUTTON(12); /* D-pad Down */
+  pad_bindings[2] = RECOMP_LAUNCHER_PAD_BUTTON(13); /* D-pad Left */
+  pad_bindings[3] = RECOMP_LAUNCHER_PAD_BUTTON(14); /* D-pad Right */
+  pad_bindings[5] = RECOMP_LAUNCHER_PAD_BUTTON(1);  /* physical B -> SNES B */
   if (Dkc3MapGamepadBindings(&pads[1], 7849, 30, pad_bindings) != 1) {
     (void)fputs("custom gamepad binding failed\n", stderr);
+    return EXIT_FAILURE;
+  }
+
+  /* Left stick acts as an always-on D-pad alternative honoring deadzone. */
+  const Dkc3GamepadState stick_deadzone = {.left_x = 7849, .left_y = -7849};
+  const Dkc3GamepadState stick_up_right = {.left_x = 7850, .left_y = 7850};
+  const Dkc3GamepadState stick_down_left = {.left_x = -7850, .left_y = -7850};
+  if (Dkc3MapGamepadBindings(&stick_deadzone, 7849, 30, pad_bindings) != 0 ||
+      Dkc3MapGamepadBindings(&stick_up_right, 7849, 30, pad_bindings) !=
+          UINT32_C(0x090) ||
+      Dkc3MapGamepadBindings(&stick_down_left, 7849, 30, pad_bindings) !=
+          UINT32_C(0x060)) {
+    (void)fputs("left-stick D-pad alternative failed\n", stderr);
+    return EXIT_FAILURE;
+  }
+  /* Binding a stick direction to a non-directional button suppresses only that
+   * direction's D-pad mirror (Up remains active alongside A). */
+  pad_bindings[4] = RECOMP_LAUNCHER_PAD_AXIS(0, 1); /* Left Stick +X -> A */
+  if (Dkc3MapGamepadBindings(&stick_up_right, 7849, 30, pad_bindings) !=
+      UINT32_C(0x110)) {
+    (void)fputs("rebound left-stick axis leaked to D-pad\n", stderr);
+    return EXIT_FAILURE;
+  }
+  /* Binding a stick direction to another D-pad slot suppresses its default
+   * direction mirror too (Left Stick +X -> Left gives Up+Left, not Right). */
+  pad_bindings[4] = 0;
+  pad_bindings[2] = RECOMP_LAUNCHER_PAD_AXIS(0, 1); /* Left Stick +X -> Left */
+  if (Dkc3MapGamepadBindings(&stick_up_right, 7849, 30, pad_bindings) !=
+      UINT32_C(0x050)) {
+    (void)fputs("D-pad-rebound left-stick axis leaked to default direction\n",
+                stderr);
     return EXIT_FAILURE;
   }
 

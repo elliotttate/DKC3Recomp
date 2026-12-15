@@ -8,6 +8,8 @@
 #include <SDL.h>
 
 #include "dkc3_game.h"
+#include "dkc3_kong_tracker.h"
+#include "dkc3_pacifica.h"
 #include "dkc3_video.h"
 #include "diagnostics.h"
 #include "desktop_filter.h"
@@ -15,6 +17,7 @@
 #include "desktop_input.h"
 #include "desktop_launcher.h"
 #include "desktop_overlay.h"
+#include "desktop_pacer.h"
 #include "desktop_paths.h"
 #include "desktop_perf.h"
 #include "desktop_present.h"
@@ -37,6 +40,10 @@
 
 #ifndef DKC3_RELEASE_VERSION
 #define DKC3_RELEASE_VERSION "dev"
+#endif
+
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
 #endif
 
 enum {
@@ -65,8 +72,10 @@ static Dkc3DesktopPresenter s_presenter;
 static Dkc3DesktopGlPresenter s_gl_presenter;
 static Dkc3DesktopOverlay *s_overlay;
 static HWND s_window;
+static HANDLE s_pace_timer;
 static bool s_running = true;
 static bool s_test_hidden;
+static bool s_run_in_background;
 static bool s_gl_active;
 static bool s_recreating_window;
 static bool s_present_failed;
@@ -209,8 +218,14 @@ static void UpdatePerformanceLogging(bool presented, uint64_t now) {
 }
 
 static bool EnsureSaveDirectory(void) {
-  if (CreateDirectoryA("saves", NULL)) return true;
-  return GetLastError() == ERROR_ALREADY_EXISTS;
+  if (!CreateDirectoryA("saves", NULL) &&
+      GetLastError() != ERROR_ALREADY_EXISTS)
+    return false;
+  if (Dkc3PacificaEnabled() &&
+      !CreateDirectoryA(DKC3_PACIFICA_SAVE_ROOT, NULL) &&
+      GetLastError() != ERROR_ALREADY_EXISTS)
+    return false;
+  return true;
 }
 
 static bool WriteFramePpm(const char *path) {
@@ -235,6 +250,11 @@ static void PaintFrame(HWND window) {
   const int frame_width = Dkc3VideoWidth();
   PAINTSTRUCT paint;
   HDC dc = BeginPaint(window, &paint);
+  if (IsIconic(window) ||
+      (s_fullscreen && !s_test_hidden && GetForegroundWindow() != window)) {
+    EndPaint(window, &paint);
+    return;
+  }
   RECT client;
   GetClientRect(window, &client);
   const uint8_t *present_pixels = Dkc3DesktopColorFilterApply(
@@ -245,6 +265,7 @@ static void PaintFrame(HWND window) {
     EndPaint(window, &paint);
     return;
   }
+  Dkc3DesktopOverlaySetPauseBanner(s_overlay, Dkc3PauseCrateHudLabel());
   bool presented = s_gl_active
       ? Dkc3DesktopGlPresent(&s_gl_presenter, &client, present_pixels,
                              frame_width, kFrameHeight, s_linear_filter,
@@ -617,15 +638,61 @@ static void ShutdownAudio(void) {
   s_audio.available = false;
 }
 
-static void WaitUntil(LARGE_INTEGER deadline, LARGE_INTEGER frequency) {
-  while (s_running) {
+static bool ShouldPauseInBackground(void) {
+  if (s_test_hidden || !s_window) return false;
+  bool minimized_or_hidden =
+      IsIconic(s_window) != FALSE || IsWindowVisible(s_window) == FALSE;
+  bool focused = GetForegroundWindow() == s_window;
+  return Dkc3DesktopShouldPauseInBackground(
+      s_test_hidden, minimized_or_hidden, focused, true, s_run_in_background);
+}
+
+static HANDLE CreatePaceTimer(void) {
+  HANDLE timer = CreateWaitableTimerExW(
+      NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+  if (!timer)
+    timer = CreateWaitableTimerW(NULL, TRUE, NULL);
+  return timer;
+}
+
+static void WaitUntil(LARGE_INTEGER *deadline, double *deadline_fraction,
+                      LARGE_INTEGER frequency) {
+  int message_wakes = 0;
+  while (s_running && !ShouldPauseInBackground()) {
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
-    if (now.QuadPart >= deadline.QuadPart) return;
-    LONGLONG remaining = deadline.QuadPart - now.QuadPart;
+    if (now.QuadPart >= deadline->QuadPart) {
+      if (now.QuadPart - deadline->QuadPart > frequency.QuadPart / 500) {
+        *deadline = now;
+        *deadline_fraction = 0.0;
+      }
+      return;
+    }
+    LONGLONG remaining = deadline->QuadPart - now.QuadPart;
+    if (s_pace_timer) {
+      LONGLONG hns = (remaining * 10000000LL) / frequency.QuadPart;
+      if (hns < 1000) hns = 1000;
+      LARGE_INTEGER due;
+      due.QuadPart = -hns;
+      if (SetWaitableTimer(s_pace_timer, &due, 0, NULL, NULL, FALSE)) {
+        DWORD timeout_ms =
+            (DWORD)((remaining * 1000LL) / frequency.QuadPart) + 5u;
+        if (message_wakes < 4) {
+          DWORD waited = MsgWaitForMultipleObjectsEx(
+              1, &s_pace_timer, timeout_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+          if (waited == WAIT_OBJECT_0 + 1) message_wakes++;
+          else message_wakes = 0;
+        } else {
+          (void)WaitForSingleObject(s_pace_timer, timeout_ms);
+          message_wakes = 0;
+        }
+        if (!PumpMessages()) return;
+        continue;
+      }
+    }
     DWORD milliseconds =
         (DWORD)((remaining * 1000) / frequency.QuadPart);
-    if (milliseconds > 1) milliseconds--;
+    if (milliseconds == 0) milliseconds = 1;
     (void)MsgWaitForMultipleObjectsEx(0, NULL, milliseconds, QS_ALLINPUT,
                                       MWMO_INPUTAVAILABLE);
     if (!PumpMessages()) return;
@@ -666,6 +733,14 @@ static void UpdateFpsWindowTitle(Dkc3DesktopFpsCounter *counter,
     (void)snprintf(title + used, sizeof title - used, " (Recording Input)");
   }
   (void)SetWindowTextA(s_window, title);
+}
+
+/* The Settings checkbox, unless DKC3_KONG_BADGES overrides it (and is then
+ * remembered, as DKC3_HAPTICS is). */
+static void ApplyKongBadgeSetting(void) {
+  const char *env = getenv("DKC3_KONG_BADGES");
+  if (env) Dkc3LauncherSetKongBadges(Dkc3KongBadgesEnabledFromEnv(env));
+  Dkc3KongSetBadgesVisible(Dkc3LauncherKongBadges() != 0);
 }
 
 static void ApplyOverlaySettings(RecompLauncherCSettings *settings) {
@@ -709,6 +784,13 @@ static void ApplyOverlaySettings(RecompLauncherCSettings *settings) {
          sizeof s_assist_key_bind);
   memcpy(s_assist_pad_bind, updated.assist_pad_bind,
          sizeof s_assist_pad_bind);
+  Dkc3KongSetBadgesVisible(Dkc3LauncherKongBadges() != 0);
+  Dkc3SetPauseCrateSpawnEnabled(updated.assist_tools != 0 &&
+                                Dkc3LauncherPauseCrateSpawn() != 0);
+  Dkc3SetShowHiddenObjectsEnabled(updated.assist_tools != 0 &&
+                                  Dkc3LauncherShowHiddenObjects() != 0);
+  Dkc3SetUnlockAllLevelsEnabled(updated.assist_tools != 0 &&
+                                Dkc3LauncherUnlockAllLevels() != 0);
   if (Dkc3VideoGetAspect() != (Dkc3VideoAspect)updated.aspect_index) {
     Dkc3VideoSetAspect((Dkc3VideoAspect)updated.aspect_index);
     memset(s_pixels, 0, sizeof s_pixels);
@@ -736,6 +818,7 @@ static int RunDesktop(const char *rom_path,
     }
   }
   s_test_hidden = EnvironmentEnabled("DKC3_DESKTOP_TEST_HIDDEN");
+  s_run_in_background = EnvironmentEnabled("DKC3_RUN_IN_BACKGROUND");
   bool test_rewind_requested =
       EnvironmentEnabled("DKC3_DESKTOP_TEST_REWIND");
   bool test_fast_forward_requested =
@@ -785,7 +868,7 @@ static int RunDesktop(const char *rom_path,
   }
 
   size_t rom_size = 0;
-  char rom_error[160];
+  char rom_error[256];
   uint8_t *rom =
       Dkc3ReadVerifiedRom(rom_path, &rom_size, rom_error, sizeof rom_error);
   if (!rom) {
@@ -799,17 +882,56 @@ static int RunDesktop(const char *rom_path,
    * changing the process working directory cannot invalidate its path. */
   (void)snesrecomp_anchor_to_exe_dir();
 
+  Dkc3PacificaSetEnabled(false);
+  RtlSetSaveRoot(NULL);
+  {
+    const char *pacifica_env = getenv("DKC3_PACIFICA");
+    const bool pacifica_forced_off =
+        pacifica_env && pacifica_env[0] && pacifica_env[0] == '0';
+    const char *env_patch = getenv("DKC3_PACIFICA_PATCH");
+    const char *patch_path = NULL;
+    if (!pacifica_forced_off) {
+      if (env_patch && env_patch[0])
+        patch_path = env_patch;
+      else if (settings && settings->rom_patch_enabled &&
+               settings->rom_patch_path[0])
+        patch_path = settings->rom_patch_path;
+    }
+    if (patch_path) {
+      const bool allow_unverified =
+          EnvironmentEnabled("DKC3_PACIFICA_ALLOW_UNVERIFIED_PATCH");
+      if (!Dkc3PacificaApplyPatchFile(rom, rom_size, patch_path,
+                                      allow_unverified, rom_error,
+                                      sizeof rom_error)) {
+        free(rom);
+        fprintf(stderr, "%s: %s\n", rom_error, patch_path);
+        MessageBoxA(NULL, rom_error, "Unable to start DKC3",
+                    MB_OK | MB_ICONERROR);
+        return 2;
+      }
+      Dkc3PacificaSetEnabled(true);
+      RtlSetSaveRoot(DKC3_PACIFICA_SAVE_ROOT);
+    }
+  }
+
   RtlRegisterGame(Dkc3GameInfo());
   if (!SnesInit(rom, (int)rom_size)) {
     fprintf(stderr, "snesrecomp rejected the verified ROM\n");
     free(rom);
     return 3;
   }
+  Dkc3PacificaConfigureRuntime();
   if (sram_enabled) {
     if (EnsureSaveDirectory()) {
       RtlReadSram();
-      fprintf(stdout, "SRAM: persistence enabled at saves/save.srm (%d bytes)\n",
-              g_sram_size);
+      fprintf(stdout, "SRAM: persistence enabled at %s/save.srm (%d bytes)\n",
+              RtlSaveRoot(), g_sram_size);
+      {
+        char kong_path[128];
+        (void)snprintf(kong_path, sizeof kong_path, "%s/kong_letters.dat",
+                       RtlSaveRoot());
+        (void)Dkc3KongTrackingEnable(kong_path);
+      }
     } else {
       fprintf(stderr,
               "warning: unable to create the saves directory; SRAM "
@@ -817,6 +939,13 @@ static int RunDesktop(const char *rom_path,
       sram_enabled = false;
     }
   }
+  ApplyKongBadgeSetting();
+  Dkc3SetPauseCrateSpawnEnabled(settings->assist_tools != 0 &&
+                                Dkc3LauncherPauseCrateSpawn() != 0);
+  Dkc3SetShowHiddenObjectsEnabled(settings->assist_tools != 0 &&
+                                  Dkc3LauncherShowHiddenObjects() != 0);
+  Dkc3SetUnlockAllLevelsEnabled(settings->assist_tools != 0 &&
+                                Dkc3LauncherUnlockAllLevels() != 0);
   if (!Dkc3DesktopColorFilterInit(&s_color_filter, s_screen_filter)) {
     fprintf(stderr, "unable to initialize the %s screen-color filter\n",
             Dkc3DesktopScreenFilterName(s_screen_filter));
@@ -882,6 +1011,7 @@ static int RunDesktop(const char *rom_path,
       presentation_backend,
       Dkc3DesktopScreenFilterName(s_screen_filter), s_audio.available);
   (void)timeBeginPeriod(1);
+  s_pace_timer = CreatePaceTimer();
 
   LARGE_INTEGER frequency;
   LARGE_INTEGER deadline;
@@ -908,7 +1038,9 @@ static int RunDesktop(const char *rom_path,
   bool runtime_failure = false;
   DesktopSpeedMode previous_mode = kDesktopSpeedNormal;
   uint32_t previous_state_actions = 0;
-  bool previous_overlay_open = false;
+  bool previous_audio_paused = false;
+  bool previous_background_paused = false;
+  int background_message_wakes = 0;
   Dkc3InputRecorder input_recorder = {0};
   char input_recording_error[512] = {0};
   const char *input_recording_path = getenv("SNESRECOMP_INPUT_REC");
@@ -988,12 +1120,36 @@ static int RunDesktop(const char *rom_path,
       controls.host_actions |= kDkc3HostLoadState;
     ApplyOverlaySettings(settings);
     bool overlay_open = Dkc3DesktopOverlayIsOpen(s_overlay);
-    if (overlay_open != previous_overlay_open) {
+    bool background_paused = ShouldPauseInBackground();
+    bool audio_should_pause = overlay_open || background_paused;
+    if (audio_should_pause != previous_audio_paused) {
       ResetAudioQueue();
       audio_fraction = 0.0;
       QueryPerformanceCounter(&deadline);
       deadline_fraction = 0.0;
-      previous_overlay_open = overlay_open;
+      previous_audio_paused = audio_should_pause;
+    }
+    if (background_paused != previous_background_paused) {
+      background_message_wakes = 0;
+      if (!background_paused) {
+        QueryPerformanceCounter(&deadline);
+        deadline_fraction = 0.0;
+        audio_fraction = 0.0;
+        Dkc3DesktopFpsInit(&fps_counter, (uint64_t)deadline.QuadPart);
+      }
+      previous_background_paused = background_paused;
+    }
+    if (background_paused) {
+      if (background_message_wakes >= 4) {
+        background_message_wakes = 0;
+        Sleep(16);
+      } else {
+        DWORD waited = MsgWaitForMultipleObjectsEx(
+            0, NULL, 50, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (waited == WAIT_OBJECT_0) background_message_wakes++;
+        else background_message_wakes = 0;
+      }
+      continue;
     }
     bool assist_tools = Dkc3DesktopOverlayAssistTools(s_overlay);
     if (!assist_tools)
@@ -1027,9 +1183,9 @@ static int RunDesktop(const char *rom_path,
       int slot = Dkc3DesktopOverlaySelectedSlot(s_overlay);
       char path[128];
       RtlSaveSlotPath(slot, path, sizeof path);
-      bool loaded = RtlLoadSnapshot(path);
-      if (!loaded && slot == 0)
-        loaded = RtlLoadSnapshot(DKC3_STATE_SLOT0_LEGACY_FILE);
+      bool loaded = Dkc3LoadSnapshot(path);
+      if (!loaded && slot == 0 && !Dkc3PacificaEnabled())
+        loaded = Dkc3LoadSnapshot(DKC3_STATE_SLOT0_LEGACY_FILE);
       if (loaded) {
         char status[80];
         (void)snprintf(status, sizeof status, "Slot %d loaded.", slot + 1);
@@ -1210,7 +1366,7 @@ static int RunDesktop(const char *rom_path,
       LONGLONG whole_ticks = (LONGLONG)deadline_fraction;
       deadline_fraction -= (double)whole_ticks;
       deadline.QuadPart += whole_ticks;
-      WaitUntil(deadline, frequency);
+      WaitUntil(&deadline, &deadline_fraction, frequency);
     } else {
       /* Fill a small exact-rate audio queue before starting the wall-clock.
        * This prevents normal scheduler jitter from becoming audible gaps. */
@@ -1258,7 +1414,8 @@ static int RunDesktop(const char *rom_path,
   }
   if (sram_enabled && completed_without_failure) {
     RtlWriteSram();
-    fprintf(stdout, "SRAM: wrote saves/save.srm (%d bytes)\n", g_sram_size);
+    fprintf(stdout, "SRAM: wrote %s/save.srm (%d bytes)\n",
+            RtlSaveRoot(), g_sram_size);
   }
   if (s_overlay)
     Dkc3DesktopOverlayGetSettings(s_overlay, settings);
@@ -1271,6 +1428,10 @@ static int RunDesktop(const char *rom_path,
                                                      : "runtime_failure");
   ShutdownAudio();
   SetPerformanceLogging(false);
+  if (s_pace_timer) {
+    CloseHandle(s_pace_timer);
+    s_pace_timer = NULL;
+  }
   (void)timeEndPeriod(1);
   Dkc3DesktopOverlayDestroy(s_overlay);
   s_overlay = NULL;
@@ -1379,8 +1540,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous_instance,
     (void)Dkc3LauncherReadRomCache(rom_path, sizeof rom_path);
 
   bool suppress_launcher =
-      EnvironmentEnabled("SNESRECOMP_NO_LAUNCHER") ||
-      EnvironmentEnabled("DKC3_DESKTOP_TEST_HIDDEN");
+      EnvironmentEnabled("DKC3_DESKTOP_TEST_HIDDEN") ||
+      (!force_launcher && EnvironmentEnabled("SNESRECOMP_NO_LAUNCHER"));
   bool show_launcher = !suppress_launcher &&
                        (force_launcher || !launcher_settings.skip_launcher ||
                         !rom_path[0]);
@@ -1392,7 +1553,11 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous_instance,
         &launcher_settings, rom_path, selected_rom, sizeof selected_rom,
         renderer_labels, sizeof renderer_labels / sizeof renderer_labels[0]);
     if (action == 1) return 0;
-    if (action == 0 && selected_rom[0]) {
+    if (action == 0 && launcher_settings.rom_patch_enabled &&
+        launcher_settings.rom_patch_source_path[0]) {
+      (void)snprintf(rom_path, sizeof rom_path, "%s",
+                     launcher_settings.rom_patch_source_path);
+    } else if (action == 0 && selected_rom[0]) {
       (void)snprintf(rom_path, sizeof rom_path, "%s", selected_rom);
     } else if (!rom_path[0] &&
                !SelectRom(rom_path, (DWORD)sizeof rom_path)) {
